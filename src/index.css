@@ -1,0 +1,111 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+:root {
+  --blue-1: #d8eef0;
+  --blue-2: #b7dcef;
+  --blue-3: #9fcbe9;
+  --blue-4: #85bee9;
+  --blue-5: #67b1e8;
+  --blue-6: #4da6e6;
+  --blue-7: #369ee2;
+  --blue-8: #2d90de;
+  --blue-9: #287be2;
+  --bg-base: #edf7f9;
+  --bg-elevated: #d8eef0;
+  --bg-surface: #b7dcef;
+  --bg-soft: #9fcbe9;
+  --ink: #173154;
+  --muted: #4d7da5;
+  --success: #22c55e;
+  --line: rgba(77, 166, 230, 0.16);
+  --font-body: 'Inter', 'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Inter', 'Helvetica Neue', Arial, sans-serif;
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-synthesis: none;
+  font-weight: 400;
+  line-height: 1.5;
+  text-rendering: optimizeLegibility;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: linear-gradient(180deg, var(--bg-base) 0%, #e5f3f7 52%, var(--bg-elevated) 100%);
+  margin: 0;
+  min-width: 320px;
+}
+
+body,
+button,
+input {
+  font-family: var(--font-body);
+}
+
+button,
+input {
+  margin: 0;
+}
+
+#root {
+  margin: 0 auto;
+  max-width: 1480px;
+  min-height: 100vh;
+}
+
+h1,
+h2,
+h3,
+strong {
+  color: var(--ink);
+  font-family: var(--font-display);
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: clamp(1.7rem, 1.3vw + 1.3rem, 2.35rem);
+  letter-spacing: -0.04em;
+}
+
+h2 {
+  font-size: clamp(1.5rem, 1.7vw + 0.6rem, 2.95rem);
+  font-weight: 800;
+  letter-spacing: -0.075em;
+  line-height: 0.98;
+}
+
+h3 {
+  font-size: clamp(1.15rem, 0.7vw + 0.95rem, 1.65rem);
+  font-weight: 700;
+  letter-spacing: -0.05em;
+  line-height: 1.12;
+}
+
+p {
+  font-size: 1.02rem;
+  line-height: 1.65;
+}
+
+.eyebrow {
+  color: var(--blue-8);
+  display: inline-block;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  margin-bottom: 0.6rem;
+  text-transform: uppercase;
+}
