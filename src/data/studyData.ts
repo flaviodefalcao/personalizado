@@ -6,6 +6,8 @@ import type {
   LevelOption,
   Principle,
   RankingStat,
+  SuggestedContentData,
+  TopicVideoResource,
 } from '../types'
 
 export const levelOptions: LevelOption[] = [
@@ -324,7 +326,7 @@ export const rankingByLevel: Record<LevelKey, RankingStat[]> = {
   ],
 }
 
-export const suggestedContent = {
+export const suggestedContent: SuggestedContentData = {
   topic: 'Razao e proporcao',
   reason:
     'Esse conteudo conecta porcentagem, regra de tres e comparacao de grandezas. Ele acelera a evolucao da trilha inteira.',
@@ -332,15 +334,7 @@ export const suggestedContent = {
   reward: '240 XP + bonus de consistencia se concluir hoje.',
 }
 
-export const suggestedContentByNodeId: Record<
-  string,
-  {
-    topic: string
-    reason: string
-    mission: string
-    reward: string
-  }
-> = {
+export const suggestedContentByNodeId: Record<string, SuggestedContentData> = {
   'leitura-tabelas': {
     topic: 'Leitura de tabelas',
     reason: 'Ajuda a extrair dados numericos antes de operar com medias, percentuais e comparacoes.',
@@ -433,4 +427,307 @@ export const suggestedContentByNodeId: Record<
     mission: 'Resolver um bloco final de eventos equiprovaveis e interpretacao de risco.',
     reward: '200 XP + conquista de leitura estatistica.',
   },
+}
+
+export const topicVideosByNodeId: Record<string, TopicVideoResource[]> = {
+  'leitura-tabelas': [
+    {
+      id: 'leitura-tabelas-1',
+      title: 'Graficos e Tabelas para o ENEM',
+      channel: 'Semana da matematica',
+      url: 'https://www.youtube.com/watch?v=XzZGAwfKs_k',
+      durationLabel: '14 min',
+      teachingStyle: 'explicacao guiada com exemplos de ENEM',
+      priority: 1,
+    },
+    {
+      id: 'leitura-tabelas-2',
+      title: 'Dica rapida de graficos e tabelas',
+      channel: 'Minuto Produtivo',
+      url: 'https://www.youtube.com/watch?v=n7JQbsv-eOs',
+      durationLabel: '3 min',
+      teachingStyle: 'revisao curta e objetiva',
+      priority: 2,
+    },
+  ],
+  'media-variacao': [
+    {
+      id: 'media-variacao-1',
+      title: 'Media aritmetica e media ponderada em 3 minutos',
+      channel: 'Canal de matematica',
+      url: 'https://www.youtube.com/watch?v=nRxl0WUplf4',
+      durationLabel: '3 min',
+      teachingStyle: 'revisao rapida e direta',
+      priority: 1,
+    },
+    {
+      id: 'media-variacao-2',
+      title: 'Media aritmetica simples, mediana e moda',
+      channel: 'Prof. Gis',
+      url: 'https://www.youtube.com/watch?v=wMjNqebDLu4',
+      durationLabel: '15 min',
+      teachingStyle: 'explicacao mais completa',
+      priority: 2,
+    },
+  ],
+  fracoes: [
+    {
+      id: 'fracoes-1',
+      title: 'Comparacao de fracoes para ENEM',
+      channel: 'Canal curto de matematica',
+      url: 'https://www.youtube.com/watch?v=k7AIIyOnOUk',
+      durationLabel: '1 min',
+      teachingStyle: 'atalho visual e direto',
+      priority: 1,
+    },
+    {
+      id: 'fracoes-2',
+      title: 'Fracoes em revisao curta',
+      channel: 'Short de matematica',
+      url: 'https://www.youtube.com/watch?v=rhy52Zw2-Fo',
+      durationLabel: '0,5 min',
+      teachingStyle: 'microrevisao',
+      priority: 2,
+    },
+  ],
+  'razao-proporcao': [
+    {
+      id: 'razao-proporcao-1',
+      title: 'Razao e Proporcao explicadas com exemplos praticos',
+      channel: 'Canal de matematica',
+      url: 'https://www.youtube.com/watch?v=p3Qec3Rl_s4',
+      durationLabel: '5 min',
+      teachingStyle: 'fundamento com exemplos',
+      priority: 1,
+    },
+    {
+      id: 'razao-proporcao-2',
+      title: 'Razao e Proporcao: 80% erram',
+      channel: 'Canal de shorts',
+      url: 'https://www.youtube.com/watch?v=e2Z9KFsHEXI',
+      durationLabel: '0,5 min',
+      teachingStyle: 'alerta de erro comum',
+      priority: 2,
+    },
+  ],
+  porcentagem: [
+    {
+      id: 'porcentagem-1',
+      title: 'Como calcular porcentagem',
+      channel: 'Quer Que Desenhe',
+      url: 'https://www.youtube.com/watch?v=b0AQkMYvWU8',
+      durationLabel: '4,5 min',
+      teachingStyle: 'visual e didatico',
+      priority: 1,
+    },
+    {
+      id: 'porcentagem-2',
+      title: 'Como acertar porcentagem no ENEM',
+      channel: 'Canal de revisao',
+      url: 'https://www.youtube.com/watch?v=tg-z5Dd49dk',
+      durationLabel: '3,5 min',
+      teachingStyle: 'foco em prova',
+      priority: 2,
+    },
+  ],
+  'regra-de-tres': [
+    {
+      id: 'regra-de-tres-1',
+      title: 'Regra de tres simples e composta',
+      channel: 'Resumo de matematica',
+      url: 'https://www.youtube.com/watch?v=CQFFaa9fmS0',
+      durationLabel: '10 min',
+      teachingStyle: 'passo a passo completo',
+      priority: 1,
+    },
+    {
+      id: 'regra-de-tres-2',
+      title: 'Regra de 3 composta em 1 minuto',
+      channel: 'Canal curto de matematica',
+      url: 'https://www.youtube.com/watch?v=y4EIaAsG6bA',
+      durationLabel: '2 min',
+      teachingStyle: 'revisao expressa',
+      priority: 2,
+    },
+  ],
+  'juros-descontos': [
+    {
+      id: 'juros-descontos-1',
+      title: 'Aprenda juros simples em 6 minutos',
+      channel: 'Canal de matematica',
+      url: 'https://www.youtube.com/watch?v=WFN5dxBTMgA',
+      durationLabel: '6,5 min',
+      teachingStyle: 'fundamento direto',
+      priority: 1,
+    },
+    {
+      id: 'juros-descontos-2',
+      title: 'Matematica financeira basica para ENEM',
+      channel: 'Canal ENEM',
+      url: 'https://www.youtube.com/watch?v=UByudQUOZrw',
+      durationLabel: '16 min',
+      teachingStyle: 'explicacao mais completa',
+      priority: 2,
+    },
+  ],
+  'escalas-proporcionais': [
+    {
+      id: 'escalas-proporcionais-1',
+      title: 'Escala: como calcular',
+      channel: 'Resumo de matematica para o ENEM',
+      url: 'https://www.youtube.com/watch?v=sHodS_IEimU',
+      durationLabel: '7 min',
+      teachingStyle: 'aplicacao em prova',
+      priority: 1,
+    },
+    {
+      id: 'escalas-proporcionais-2',
+      title: 'Como interpretar questoes com escalas',
+      channel: 'Resumo de matematica para o ENEM',
+      url: 'https://www.youtube.com/watch?v=se85E_cZ6fA',
+      durationLabel: '2 min',
+      teachingStyle: 'atalho de leitura',
+      priority: 2,
+    },
+  ],
+  'proporcao-composta': [
+    {
+      id: 'proporcao-composta-1',
+      title: 'Regra de 3 composta em 1 minuto',
+      channel: 'Canal curto de matematica',
+      url: 'https://www.youtube.com/watch?v=y4EIaAsG6bA',
+      durationLabel: '2 min',
+      teachingStyle: 'resumo super curto',
+      priority: 1,
+    },
+    {
+      id: 'proporcao-composta-2',
+      title: 'Regra de tres composta',
+      channel: 'Short de matematica',
+      url: 'https://www.youtube.com/watch?v=3SDzjzHTm0M',
+      durationLabel: '1 min',
+      teachingStyle: 'microrevisao',
+      priority: 2,
+    },
+  ],
+  'leitura-graficos': [
+    {
+      id: 'leitura-graficos-1',
+      title: 'Graficos e Tabelas para o ENEM',
+      channel: 'Semana da matematica',
+      url: 'https://www.youtube.com/watch?v=XzZGAwfKs_k',
+      durationLabel: '14 min',
+      teachingStyle: 'interpretacao guiada',
+      priority: 1,
+    },
+    {
+      id: 'leitura-graficos-2',
+      title: 'Dica rapida de graficos e tabelas',
+      channel: 'Minuto Produtivo',
+      url: 'https://www.youtube.com/watch?v=n7JQbsv-eOs',
+      durationLabel: '3 min',
+      teachingStyle: 'revisao curta',
+      priority: 2,
+    },
+  ],
+  probabilidade: [
+    {
+      id: 'probabilidade-1',
+      title: 'Probabilidade',
+      channel: 'Quer Que Desenhe',
+      url: 'https://www.youtube.com/watch?v=blEUTcx16N8',
+      durationLabel: '7 min',
+      teachingStyle: 'visual e intuitivo',
+      priority: 1,
+    },
+    {
+      id: 'probabilidade-2',
+      title: 'Probabilidade: aprenda em 13 min',
+      channel: 'Canal de matematica',
+      url: 'https://www.youtube.com/watch?v=iNCkGogNtKI',
+      durationLabel: '13 min',
+      teachingStyle: 'explicacao mais completa',
+      priority: 2,
+    },
+  ],
+  geometria: [
+    {
+      id: 'geometria-1',
+      title: 'Geometria plana ENEM revisao',
+      channel: 'Canal de revisao',
+      url: 'https://www.youtube.com/watch?v=EzGf1UEnnsY',
+      durationLabel: '18 min',
+      teachingStyle: 'revisao ampla',
+      priority: 1,
+    },
+    {
+      id: 'geometria-2',
+      title: 'Triangulos e geometria plana',
+      channel: 'Quer Que Desenhe',
+      url: 'https://www.youtube.com/watch?v=IsCaApNtYas',
+      durationLabel: '5 min',
+      teachingStyle: 'visual e objetivo',
+      priority: 2,
+    },
+  ],
+  'perimetro-area': [
+    {
+      id: 'perimetro-area-1',
+      title: 'Areas de figuras planas ENEM',
+      channel: 'Canal de matematica',
+      url: 'https://www.youtube.com/watch?v=Bp3fTuqZfTs',
+      durationLabel: '7 min',
+      teachingStyle: 'passo a passo de area',
+      priority: 1,
+    },
+    {
+      id: 'perimetro-area-2',
+      title: 'Area e perimetro rapido e facil',
+      channel: 'Canal curto de matematica',
+      url: 'https://www.youtube.com/watch?v=gZCbR8o8rRs',
+      durationLabel: '0,5 min',
+      teachingStyle: 'revisao expressa',
+      priority: 2,
+    },
+  ],
+  'semelhanca-escala': [
+    {
+      id: 'semelhanca-escala-1',
+      title: 'Triangulos e semelhanca',
+      channel: 'Quer Que Desenhe',
+      url: 'https://www.youtube.com/watch?v=IsCaApNtYas',
+      durationLabel: '5 min',
+      teachingStyle: 'visual e aplicado',
+      priority: 1,
+    },
+    {
+      id: 'semelhanca-escala-2',
+      title: 'Semelhanca de triangulos no ENEM',
+      channel: 'Resolucao de prova',
+      url: 'https://www.youtube.com/watch?v=5cT-lvBLQrE',
+      durationLabel: '4,5 min',
+      teachingStyle: 'questao comentada',
+      priority: 2,
+    },
+  ],
+  'area-volume': [
+    {
+      id: 'area-volume-1',
+      title: 'Areas e volumes',
+      channel: 'Videoaulas Poliedro',
+      url: 'https://www.youtube.com/watch?v=cMPJkPnJtCc',
+      durationLabel: '6,5 min',
+      teachingStyle: 'resumo de vestibular',
+      priority: 1,
+    },
+    {
+      id: 'area-volume-2',
+      title: 'Geometria espacial para ENEM',
+      channel: 'Quer Que Desenhe',
+      url: 'https://www.youtube.com/watch?v=zJ0YjUMEfjI',
+      durationLabel: '6 min',
+      teachingStyle: 'introducao visual',
+      priority: 2,
+    },
+  ],
 }

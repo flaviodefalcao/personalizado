@@ -4,11 +4,18 @@ interface QuestionProgressProps {
   answers: Record<string, number>
   correctById: Record<string, number>
   questionIds: string[]
+  entries?: ProgressEntry[]
   revealResults: boolean
   title: string
   pendingLegend: string
   resultsLegend: string
   onSelect: (index: number) => void
+}
+
+type ProgressEntry = {
+  id: string
+  kind: 'question' | 'review' | 'video'
+  label: string
 }
 
 export function QuestionProgress({
@@ -17,12 +24,21 @@ export function QuestionProgress({
   answers,
   correctById,
   questionIds,
+  entries,
   revealResults,
   title,
   pendingLegend,
   resultsLegend,
   onSelect,
 }: QuestionProgressProps) {
+  const progressEntries =
+    entries ??
+    questionIds.map((questionId, index) => ({
+      id: questionId,
+      kind: 'question' as const,
+      label: String(index + 1),
+    }))
+
   return (
     <div className="progress-panel">
       <div className="progress-panel__header">
@@ -31,27 +47,41 @@ export function QuestionProgress({
       </div>
 
       <div className="progress-panel__grid">
-        {questionIds.map((questionId, index) => {
-          const answer = answers[questionId]
-          const status =
-            answer === undefined
-              ? 'pending'
-              : !revealResults
-                ? 'answered'
-                : answer === correctById[questionId]
-                  ? 'correct'
-                  : 'wrong'
+        {progressEntries.map((entry, index) => {
+          let status:
+            | 'pending'
+            | 'answered'
+            | 'correct'
+            | 'wrong'
+            | 'review'
+            | 'video'
+
+          if (entry.kind === 'review') {
+            status = 'review'
+          } else if (entry.kind === 'video') {
+            status = 'video'
+          } else {
+            const answer = answers[entry.id]
+            status =
+              answer === undefined
+                ? 'pending'
+                : !revealResults
+                  ? 'answered'
+                  : answer === correctById[entry.id]
+                    ? 'correct'
+                    : 'wrong'
+          }
 
           return (
             <button
-              key={questionId}
+              key={entry.id}
               type="button"
               className={`progress-dot progress-dot--${status} ${
                 currentIndex === index ? 'progress-dot--current' : ''
               }`}
               onClick={() => onSelect(index)}
             >
-              {index + 1}
+              {entry.label}
             </button>
           )
         })}

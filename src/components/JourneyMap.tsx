@@ -1,10 +1,10 @@
-import { useMemo } from 'react'
 import { journeyEdges, journeyNodes } from '../data/studyData'
 import type { JourneyNode, LevelKey, NodeStatus } from '../types'
 
 interface JourneyMapProps {
   level: LevelKey
   selectedNodeId: string
+  statusByNodeId?: Record<string, NodeStatus>
   onSelectNode: (nodeId: string) => void
 }
 
@@ -62,46 +62,40 @@ function isUnlocked(status: NodeStatus) {
 export function JourneyMap({
   level,
   selectedNodeId,
+  statusByNodeId,
   onSelectNode,
 }: JourneyMapProps) {
-  const nodesById = useMemo(
-    () => Object.fromEntries(journeyNodes.map((node) => [node.id, node])),
-    [],
-  )
+  const nodesById = Object.fromEntries(journeyNodes.map((node) => [node.id, node]))
 
-  const fallbackCurrentNodeId = useMemo(() => {
-    const active = journeyNodes.find((node) => node.statusByLevel[level] === 'active')
+  function getNodeStatus(nodeId: string) {
+    return statusByNodeId?.[nodeId] ?? nodesById[nodeId]?.statusByLevel[level] ?? 'locked'
+  }
+
+  const fallbackCurrentNodeId = (() => {
+    const active = journeyNodes.find((node) => getNodeStatus(node.id) === 'active')
     if (active) {
       return active.id
     }
 
-    const mastered = journeyNodes.find(
-      (node) => node.statusByLevel[level] === 'mastered',
-    )
+    const mastered = journeyNodes.find((node) => getNodeStatus(node.id) === 'mastered')
     return mastered?.id ?? journeyNodes[0].id
-  }, [level])
+  })()
 
-  const currentNodeId = isUnlocked(
-    nodesById[selectedNodeId]?.statusByLevel[level] ?? 'locked',
-  )
+  const currentNodeId = isUnlocked(getNodeStatus(selectedNodeId))
     ? selectedNodeId
     : fallbackCurrentNodeId
 
   const nextNodeId =
     journeyEdges.find(
-      (edge) =>
-        edge.from === currentNodeId &&
-        isUnlocked(nodesById[edge.to].statusByLevel[level]),
+      (edge) => edge.from === currentNodeId && isUnlocked(getNodeStatus(edge.to)),
     )?.to ??
-    journeyNodes.find(
-      (node) =>
-        node.id !== currentNodeId && node.statusByLevel[level] === 'active',
-    )?.id
+    journeyNodes.find((node) => node.id !== currentNodeId && getNodeStatus(node.id) === 'active')
+      ?.id
 
   const visualStateById = new Map<string, VisualState>()
 
   journeyNodes.forEach((node) => {
-    const rawStatus = node.statusByLevel[level]
+    const rawStatus = getNodeStatus(node.id)
 
     if (rawStatus === 'locked') {
       visualStateById.set(node.id, 'locked')
@@ -183,7 +177,7 @@ export function JourneyMap({
               const from = nodesById[edge.from]
               const to = nodesById[edge.to]
               const isUnlockedEdge =
-                isUnlocked(from.statusByLevel[level]) && isUnlocked(to.statusByLevel[level])
+                isUnlocked(getNodeStatus(from.id)) && isUnlocked(getNodeStatus(to.id))
 
               return (
                 <path

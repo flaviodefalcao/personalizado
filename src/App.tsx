@@ -8,7 +8,7 @@ import {
   useNavigate,
   useLocation,
 } from 'react-router-dom'
-import { JourneyMap } from './components/JourneyMap'
+import { MathKnowledgeDashboard } from './components/knowledge/MathKnowledgeDashboard'
 import { QuestionProgress } from './components/QuestionProgress'
 import {
   diagnosticMessages,
@@ -16,17 +16,33 @@ import {
   rankingByLevel,
   suggestedContent,
   suggestedContentByNodeId,
+  journeyEdges,
   journeyNodes,
 } from './data/studyData'
 import {
-  levelStartingMastery,
-  ratioProportionContentSteps,
-  ratioProportionQuestions,
-} from './data/ratioProportionStudy'
+  defaultStudyModule,
+  getKnowledgeNodeIdsForStudyModuleNodeId,
+  hasStudyModuleForKnowledgeNodeId,
+  loadStudyModuleByNodeId,
+  preloadStudyModuleByNodeId,
+  resolveStudyModuleNodeIdForKnowledgeNodeId,
+  studyModuleInitialMasteryByLevel,
+} from './data/studyModules'
+import { loadKnowledgeGraph } from './domain/knowledge/knowledgeGraph'
+import { computeSubthemeProgress } from './domain/knowledge/knowledgeGraph.rules'
+import {
+  getInitialDiagnosticKCs,
+  getKCsBySubtheme,
+  getNodeById,
+  getSubthemesByTheme,
+  getThemes,
+  resolveSubthemeIdForNode,
+  resolveThemeIdForNode,
+} from './domain/knowledge/knowledgeGraph.selectors'
+import type { DiagnosticStatus } from './domain/knowledge/knowledgeGraph.types'
 import { buildMockQuestions } from './lib/mockExam'
 import {
   AUTO_PRACTICE_MIN_QUESTIONS,
-  AUTO_PRACTICE_MAX_INTERACTIONS,
   AUTO_PRACTICE_TARGET_MASTERY,
   buildNextStudySteps,
   chooseNextAction,
@@ -38,7 +54,9 @@ import type {
   AdaptiveKCState,
   LevelKey,
   MockQuestion,
+  NodeStatus,
   PracticeAttempt,
+  StudyModule,
   StudyStep,
 } from './types'
 import './App.css'
@@ -84,6 +102,111 @@ const principlesMinimal = [
     ],
   },
 ] as const
+
+function normalizeQuestionText(text: string) {
+  return text
+    .replace(/\r/g, '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\*DO\d+[^\n]*/g, '')
+    .replace(/MT\s*-\s*2º dia\s*\|\s*Caderno[^\n]*/gi, '')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+function renderRichQuestionText(text: string) {
+  const normalized = normalizeQuestionText(text)
+  if (!normalized) {
+    return null
+  }
+
+  const lines = normalized.split('\n')
+  const blocks: Array<
+    | { type: 'paragraph'; content: string }
+    | { type: 'bullets'; content: string[] }
+  > = []
+  let paragraphBuffer: string[] = []
+  let bulletBuffer: string[] = []
+
+  const flushParagraph = () => {
+    if (paragraphBuffer.length) {
+      blocks.push({ type: 'paragraph', content: paragraphBuffer.join(' ') })
+      paragraphBuffer = []
+    }
+  }
+
+  const flushBullets = () => {
+    if (bulletBuffer.length) {
+      blocks.push({ type: 'bullets', content: [...bulletBuffer] })
+      bulletBuffer = []
+    }
+  }
+
+  lines.forEach((rawLine) => {
+    const line = rawLine.trim()
+    if (!line) {
+      flushParagraph()
+      flushBullets()
+      return
+    }
+
+    if (/^(•|-)\s+/.test(line)) {
+      flushParagraph()
+      bulletBuffer.push(line.replace(/^(•|-)\s+/, ''))
+      return
+    }
+
+    flushBullets()
+    paragraphBuffer.push(line)
+  })
+
+  flushParagraph()
+  flushBullets()
+
+  return (
+    <>
+      {blocks.map((block, index) =>
+        block.type === 'paragraph' ? (
+          <p key={`${block.content}-${index}`}>{block.content}</p>
+        ) : (
+          <ul key={`bullets-${index}`} className="question-rich-list">
+            {block.content.map((bullet) => (
+              <li key={bullet}>{bullet}</li>
+            ))}
+          </ul>
+        ),
+      )}
+    </>
+  )
+}
+
+function AssetImage({
+  src,
+  alt,
+  className,
+}: {
+  src: string
+  alt: string
+  className?: string
+}) {
+  const [failed, setFailed] = useState(false)
+
+  if (!src || failed) {
+    return null
+  }
+
+  return (
+    <img
+      className={className}
+      src={src}
+      alt={alt}
+      loading="lazy"
+      onError={() => setFailed(true)}
+    />
+  )
+}
 
 function LevelIllustration({ levelKey }: { levelKey: LevelKey }) {
   return (
@@ -193,6 +316,29 @@ function LevelIllustration({ levelKey }: { levelKey: LevelKey }) {
   )
 }
 
+function getYoutubeEmbedUrl(url: string) {
+  try {
+    const parsed = new URL(url)
+    const directIdMatch = parsed.pathname.match(/^\/embed\/([A-Za-z0-9_-]{11})$/)
+    if (directIdMatch) {
+      return url
+    }
+
+    const videoId =
+      parsed.hostname.includes('youtu.be')
+        ? parsed.pathname.replace('/', '')
+        : parsed.searchParams.get('v')
+
+    if (videoId && /^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+      return `https://www.youtube.com/embed/${videoId}?rel=0`
+    }
+  } catch {
+    return null
+  }
+
+  return null
+}
+
 interface QuestionSessionState {
   answers: Record<string, number>
   draftAnswers: Record<string, number>
@@ -212,6 +358,9 @@ interface ExamResult {
 }
 
 interface PracticeSessionState {
+  nodeId: string
+  moduleId: string
+  module: StudyModule
   topic: string
   steps: StudyStep[]
   currentIndex: number
@@ -232,77 +381,51 @@ const LEVEL_LOCK_DAYS = 30
 const LEVEL_STORAGE_KEY = 'enem-adapt:selected-level'
 const LEVEL_LOCK_STORAGE_KEY = 'enem-adapt:selected-level-lock-until'
 const LEVEL_LOCK_SOURCE_KEY = 'enem-adapt:selected-level-lock-source'
+const KNOWLEDGE_BY_NODE_STORAGE_KEY = 'enem-adapt:knowledge-by-node'
+const LAST_OPEN_SUBTHEME_STORAGE_KEY = 'enem-adapt:last-open-subtheme'
 
-const rankingVisualByLevel: Record<
-  LevelKey,
-  {
-    trend: number[]
-    fills: [number, number, number]
-    metricTitle: string
-    metricNote: string
-  }
-> = {
-  aprendiz: {
-    trend: [28, 34, 32, 42, 49, 57, 66],
-    fills: [0.32, 0.62, 0.72],
-    metricTitle: 'XP por dia',
-    metricNote: 'Leitura de seg a dom para mostrar ritmo de estudo.',
-  },
-  padawan: {
-    trend: [62, 70, 76, 84, 92, 101, 112],
-    fills: [0.67, 0.84, 0.88],
-    metricTitle: 'XP por dia',
-    metricNote: 'Leitura de seg a dom para mostrar ritmo de estudo.',
-  },
-  mestre: {
-    trend: [102, 111, 124, 136, 149, 163, 178],
-    fills: [0.91, 0.97, 0.94],
-    metricTitle: 'XP por dia',
-    metricNote: 'Leitura de seg a dom para mostrar ritmo de estudo.',
-  },
+const mathKnowledgeGraph = loadKnowledgeGraph()
+const knowledgeThemes = getThemes(mathKnowledgeGraph)
+const defaultKnowledgeThemeId = knowledgeThemes[0]?.id ?? 'fundamentos'
+
+const weeklyPerformanceByLevel: Record<LevelKey, number[]> = {
+  aprendiz: [28, 34, 32, 42, 49, 57, 66],
+  padawan: [62, 70, 76, 84, 92, 101, 112],
+  mestre: [102, 111, 124, 136, 149, 163, 178],
 }
 
-const WEEKDAY_LABELS = ['seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom'] as const
-
-function getPracticeTimeEstimate(questionCount: number) {
-  const min = Math.round(questionCount * 2.5)
-  const max = Math.round(questionCount * 3.5)
-  return `${min} a ${max} min`
-}
-
-function buildSparklineModel(values: number[]) {
-  const width = 190
-  const height = 64
-  const paddingX = 8
+function buildMiniTrendModel(values: number[]) {
+  const width = 240
+  const height = 62
+  const paddingX = 6
   const paddingY = 6
-  const maxValue = Math.ceil(Math.max(...values) / 20) * 20
-  const minValue = 0
-  const midValue = Math.round((maxValue / 2) / 10) * 10
-  const range = maxValue - minValue || 1
+  const minValue = Math.min(...values)
+  const maxValue = Math.max(...values)
+  const range = Math.max(maxValue - minValue, 1)
 
-  const points = values
-    .map((value, index) => {
-      const progress = values.length === 1 ? 0 : index / (values.length - 1)
-      const x = paddingX + progress * (width - paddingX * 2)
-      const y =
-        height -
-        paddingY -
-        ((value - minValue) / range) * (height - paddingY * 2)
+  const points = values.map((value, index) => {
+    const progress = values.length === 1 ? 0 : index / (values.length - 1)
+    const x = paddingX + progress * (width - paddingX * 2)
+    const y =
+      height -
+      paddingY -
+      ((value - minValue) / range) * (height - paddingY * 2)
 
-      return { x, y, value }
-    })
+    return { x, y, label: ['seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom'][index] ?? '' }
+  })
 
   return {
     width,
     height,
     points,
     polyline: points.map((point) => `${point.x},${point.y}`).join(' '),
-    guides: [
-      { label: maxValue, y: paddingY },
-      { label: midValue, y: height / 2 },
-      { label: minValue, y: height - paddingY },
-    ],
   }
+}
+
+function getPracticeTimeEstimate(questionCount: number) {
+  const min = Math.round(questionCount * 2.5)
+  const max = Math.round(questionCount * 3.5)
+  return `${min} a ${max} min`
 }
 
 function readStoredLevel(): LevelKey | null {
@@ -335,6 +458,54 @@ function readStoredLockSource(): 'manual' | 'diagnostic' | null {
   return value === 'manual' || value === 'diagnostic' ? value : null
 }
 
+function readStoredKnowledgeByNode(): Record<string, number> {
+  if (typeof window === 'undefined') {
+    return {}
+  }
+
+  const raw = window.localStorage.getItem(KNOWLEDGE_BY_NODE_STORAGE_KEY)
+
+  if (!raw) {
+    return {}
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, number] =>
+          typeof entry[0] === 'string' && typeof entry[1] === 'number',
+      ),
+    )
+  } catch {
+    return {}
+  }
+}
+
+function readStoredLastOpenSubtheme() {
+  if (typeof window === 'undefined') {
+    return null
+  }
+
+  return window.localStorage.getItem(LAST_OPEN_SUBTHEME_STORAGE_KEY)
+}
+
+function getTimestamp() {
+  return new Date().getTime()
+}
+
+function resolvePreferredStudyNodeIdForSubtheme(subthemeId: string) {
+  if (hasStudyModuleForKnowledgeNodeId(subthemeId)) {
+    return subthemeId
+  }
+
+  const mappedKC = getKCsBySubtheme(mathKnowledgeGraph, subthemeId).find((kc) =>
+    hasStudyModuleForKnowledgeNodeId(kc.id),
+  )
+
+  return mappedKC?.id ?? null
+}
+
 function createQuestionSessionState(
   count: number,
   focusTopic?: string,
@@ -353,16 +524,24 @@ function createPracticeSessionState(
   examResult: ExamResult | null,
   mode: 'fixed' | 'auto',
   questionGoal: number | null,
+  nodeId: string,
+  module: StudyModule = defaultStudyModule,
+  storedKnowledgeLevel?: number,
 ): PracticeSessionState {
-  const baseFromLevel = levelStartingMastery[level]
+  const baseFromLevel = module.initialMasteryByLevel[level]
   const baseFromDiagnostic = examResult
     ? Math.max(baseFromLevel, Math.min(0.92, examResult.accuracy / 100))
     : baseFromLevel
-  const mastery = Number(baseFromDiagnostic.toFixed(2))
-  const targetMastery = AUTO_PRACTICE_TARGET_MASTERY
-  const adaptiveState = createAdaptiveKCState(mastery)
+  const baseFromProgress =
+    typeof storedKnowledgeLevel === 'number'
+      ? Math.max(baseFromDiagnostic, Math.min(0.92, storedKnowledgeLevel))
+      : baseFromDiagnostic
+  const mastery = Number(baseFromProgress.toFixed(2))
+  const targetMastery = module.targetMastery ?? AUTO_PRACTICE_TARGET_MASTERY
+  const adaptiveState = createAdaptiveKCState(mastery, module.kc)
   const openingAction = chooseNextAction(adaptiveState)
   const firstQuestion = selectNextQuestion({
+    questions: module.questions,
     difficulty:
       openingAction.type === 'question'
         ? openingAction.difficulty === 'easy'
@@ -377,7 +556,10 @@ function createPracticeSessionState(
   const firstStepId = `question-${firstQuestion.id}-1`
 
   return {
-    topic: 'Razao e proporcao',
+    nodeId,
+    moduleId: module.id,
+    module,
+    topic: module.topic,
     steps: [{ id: firstStepId, type: 'question', questionId: firstQuestion.id }],
     currentIndex: 0,
     answers: {},
@@ -440,39 +622,178 @@ function AdaptiveStudyPlatform() {
   const [questionCount, setQuestionCount] = useState(20)
   const [selectedJourneyNodeId, setSelectedJourneyNodeId] =
     useState('razao-proporcao')
+  const [selectedKnowledgeThemeId, setSelectedKnowledgeThemeId] = useState<string | null>(
+    defaultKnowledgeThemeId,
+  )
+  const [expandedKnowledgeSubthemeId, setExpandedKnowledgeSubthemeId] =
+    useState<string | null>(() => readStoredLastOpenSubtheme())
+  const [selectedKnowledgeFocusNodeId, setSelectedKnowledgeFocusNodeId] =
+    useState<string | null>(null)
+  const [knowledgeByNodeId, setKnowledgeByNodeId] = useState<Record<string, number>>(
+    () => readStoredKnowledgeByNode(),
+  )
+  const [currentStudyModule, setCurrentStudyModule] =
+    useState<StudyModule>(defaultStudyModule)
+  const [isStudyModuleLoading, setIsStudyModuleLoading] = useState(false)
   const [diagnosticFinished, setDiagnosticFinished] = useState(false)
   const [diagnosticState, setDiagnosticState] = useState<QuestionSessionState>(() =>
     createQuestionSessionState(20),
   )
   const [practiceState, setPracticeState] = useState<PracticeSessionState>(() =>
-    createPracticeSessionState('padawan', null, 'auto', 10),
+    createPracticeSessionState('padawan', null, 'auto', 10, 'razao-proporcao'),
   )
-  const [practiceStepStartedAt, setPracticeStepStartedAt] = useState(() => Date.now())
+  const [practiceStepStartedAt, setPracticeStepStartedAt] = useState(() =>
+    getTimestamp(),
+  )
   const [pendingPracticeAdvance, setPendingPracticeAdvance] = useState(false)
   const [selectedPracticeQuestionCount, setSelectedPracticeQuestionCount] =
     useState<number>(10)
   const [examResult, setExamResult] = useState<ExamResult | null>(null)
 
   const levelLocked =
-    levelLockUntil !== null && Number.isFinite(levelLockUntil) && levelLockUntil > Date.now()
+    levelLockUntil !== null &&
+    Number.isFinite(levelLockUntil) &&
+    levelLockUntil > getTimestamp()
   const levelLockLabel = levelLockUntil
     ? new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(levelLockUntil)
     : null
 
-  const effectiveJourneyNodeId =
-    journeyNodes.find(
-      (node) =>
-        node.id === selectedJourneyNodeId &&
-        node.statusByLevel[selectedLevel] !== 'locked',
-    )?.id ??
-    journeyNodes.find((node) => node.statusByLevel[selectedLevel] === 'active')?.id ??
-    journeyNodes.find((node) => node.statusByLevel[selectedLevel] === 'mastered')?.id ??
+  const prerequisiteNodeIdsByNodeId = journeyEdges.reduce<Record<string, string[]>>(
+    (accumulator, edge) => {
+      accumulator[edge.to] = [...(accumulator[edge.to] ?? []), edge.from]
+      return accumulator
+    },
+    {},
+  )
+
+  const dynamicStatusByNodeId = Object.fromEntries(
+    journeyNodes.map((node) => {
+      const baseStatus = node.statusByLevel[selectedLevel]
+      const nodeMastery =
+        knowledgeByNodeId[node.id] ??
+        (baseStatus === 'mastered'
+          ? 0.9
+          : baseStatus === 'active'
+            ? studyModuleInitialMasteryByLevel[selectedLevel]
+            : 0)
+      const prerequisites = prerequisiteNodeIdsByNodeId[node.id] ?? []
+      const prerequisitesReady = prerequisites.every((prerequisiteId) => {
+        const prerequisiteBaseStatus =
+          journeyNodes.find((entry) => entry.id === prerequisiteId)?.statusByLevel[
+            selectedLevel
+          ] ?? 'locked'
+        const prerequisiteMastery =
+          knowledgeByNodeId[prerequisiteId] ??
+          (prerequisiteBaseStatus === 'mastered'
+            ? 0.9
+            : prerequisiteBaseStatus === 'active'
+              ? studyModuleInitialMasteryByLevel[selectedLevel]
+              : 0)
+
+        return prerequisiteBaseStatus !== 'locked' && prerequisiteMastery >= 0.55
+      })
+
+      let nextStatus: NodeStatus = 'locked'
+
+      if (baseStatus !== 'locked' && prerequisitesReady) {
+        nextStatus = nodeMastery >= 0.85 ? 'mastered' : 'active'
+      }
+
+      return [node.id, nextStatus]
+    }),
+  ) as Record<string, NodeStatus>
+
+  const activeNodeIds = journeyNodes
+    .filter((node) => dynamicStatusByNodeId[node.id] === 'active')
+    .sort((a, b) => {
+      const masteryA = knowledgeByNodeId[a.id] ?? studyModuleInitialMasteryByLevel[selectedLevel]
+      const masteryB = knowledgeByNodeId[b.id] ?? studyModuleInitialMasteryByLevel[selectedLevel]
+      if (masteryA !== masteryB) {
+        return masteryA - masteryB
+      }
+      if (a.layer !== b.layer) {
+        return a.layer - b.layer
+      }
+      return a.row - b.row
+    })
+    .map((node) => node.id)
+
+  const recommendedJourneyNodeId =
+    activeNodeIds.find((nodeId) => nodeId === selectedJourneyNodeId) ??
+    activeNodeIds[0] ??
+    journeyNodes.find((node) => dynamicStatusByNodeId[node.id] === 'mastered')?.id ??
     selectedJourneyNodeId
+
+  const effectiveJourneyNodeId =
+    dynamicStatusByNodeId[selectedJourneyNodeId] !== 'locked'
+      ? selectedJourneyNodeId
+      : recommendedJourneyNodeId
+
+  const selectedKnowledgeTheme = selectedKnowledgeThemeId
+    ? mathKnowledgeGraph.nodesById[selectedKnowledgeThemeId] ?? null
+    : null
+  const selectedKnowledgeFocusNode = getNodeById(
+    mathKnowledgeGraph,
+    selectedKnowledgeFocusNodeId,
+  )
+  const focusSubthemeId =
+    resolveSubthemeIdForNode(selectedKnowledgeFocusNode) ?? expandedKnowledgeSubthemeId
+  const focusSubthemeNode = getNodeById(mathKnowledgeGraph, focusSubthemeId)
+  const focusThemeId =
+    resolveThemeIdForNode(selectedKnowledgeFocusNode) ??
+    resolveThemeIdForNode(focusSubthemeNode) ??
+    selectedKnowledgeTheme?.id ??
+    defaultKnowledgeThemeId
+  const effectiveKnowledgeThemeId = selectedKnowledgeTheme?.id ?? focusThemeId
+
+  const knowledgeStudyCandidates = [
+    selectedKnowledgeFocusNodeId,
+    focusSubthemeId,
+    effectiveKnowledgeThemeId,
+  ]
+    .filter(Boolean)
+    .map((candidateId) => resolveStudyModuleNodeIdForKnowledgeNodeId(candidateId))
+    .filter(Boolean)
+  const effectiveStudyNodeId =
+    knowledgeStudyCandidates[0] ?? effectiveJourneyNodeId
+  const nuclearReasonByNodeId = Object.fromEntries(
+    mathKnowledgeGraph.nuclearKCs.map((entry) => [entry.id, entry.reason]),
+  ) as Record<string, string>
 
   const sliderCopy = diagnosticMessages[questionCount]
   const currentSuggestedContent =
-    suggestedContentByNodeId[effectiveJourneyNodeId] ?? suggestedContent
-  const rankingVisual = rankingVisualByLevel[selectedLevel]
+    suggestedContentByNodeId[effectiveStudyNodeId] ?? suggestedContent
+  const currentStudyLabel =
+    selectedKnowledgeFocusNode?.name ??
+    focusSubthemeNode?.name ??
+    currentSuggestedContent.topic
+  const currentNodeMastery =
+    selectedKnowledgeFocusNode?.type === 'KC'
+      ? knowledgeByNodeId[selectedKnowledgeFocusNode.id] ?? 0
+      : focusSubthemeNode
+        ? computeSubthemeProgress(
+            mathKnowledgeGraph,
+            focusSubthemeNode.id,
+            knowledgeByNodeId,
+          )
+        : knowledgeByNodeId[effectiveStudyNodeId] ??
+    currentStudyModule.initialMasteryByLevel[selectedLevel] ??
+    studyModuleInitialMasteryByLevel[selectedLevel]
+  const diagnosticKCs = getInitialDiagnosticKCs(mathKnowledgeGraph)
+  const touchedDiagnosticKCs = diagnosticKCs.filter(
+    (node) => (knowledgeByNodeId[node.id] ?? 0) > 0,
+  ).length
+  const knowledgeDiagnosticStatus: DiagnosticStatus = examResult
+    ? 'completed'
+    : touchedDiagnosticKCs > 0
+      ? 'in_progress'
+      : 'not_started'
+  const currentXpStat =
+    rankingByLevel[selectedLevel].find((item) => item.label === 'XP de hoje') ??
+    rankingByLevel[selectedLevel][rankingByLevel[selectedLevel].length - 1]
+  const weeklyPerformanceTrend = buildMiniTrendModel(
+    weeklyPerformanceByLevel[selectedLevel],
+  )
   const currentLevelOption =
     levelOptions.find((level) => level.key === selectedLevel) ?? levelOptions[0]
   const nextLevelKey =
@@ -485,7 +806,7 @@ function AdaptiveStudyPlatform() {
     ? levelOptions.find((level) => level.key === nextLevelKey) ?? null
     : null
   const unlockedNow = journeyNodes.filter(
-    (node) => node.statusByLevel[selectedLevel] !== 'locked',
+    (node) => dynamicStatusByNodeId[node.id] !== 'locked',
   ).length
   const unlockedNext = nextLevelKey
     ? journeyNodes.filter((node) => node.statusByLevel[nextLevelKey] !== 'locked').length
@@ -496,21 +817,21 @@ function AdaptiveStudyPlatform() {
   const remainingNodesToNextLevel = nextLevelKey
     ? Math.max(0, unlockedNext - unlockedNow)
     : 0
-  const rankingTrendModel = buildSparklineModel(rankingVisual.trend)
   const diagnosticQuestion =
     diagnosticState.questions[diagnosticState.currentIndex] ??
     diagnosticState.questions[0]
   const currentPracticeStep = practiceState.steps[practiceState.currentIndex]
+  const currentPracticeModule = practiceState.module
   const practiceQuestion =
     currentPracticeStep?.type === 'question'
-      ? ratioProportionQuestions.find(
+      ? currentPracticeModule.questions.find(
           (question) => question.id === currentPracticeStep.questionId,
-        ) ?? ratioProportionQuestions[0]
+        ) ?? currentPracticeModule.questions[0]
       : null
   const practiceContentStep =
     currentPracticeStep?.type === 'content'
-      ? ratioProportionContentSteps[
-          Object.keys(ratioProportionContentSteps).find((key) =>
+      ? currentPracticeModule.contentSteps[
+          Object.keys(currentPracticeModule.contentSteps).find((key) =>
             currentPracticeStep.id.startsWith(key),
           ) ?? currentPracticeStep.id
         ] ?? currentPracticeStep
@@ -518,6 +839,14 @@ function AdaptiveStudyPlatform() {
   const diagnosticCorrectById = Object.fromEntries(
     diagnosticState.questions.map((question) => [question.id, question.correctIndex]),
   )
+
+  function isStudyAvailableForKnowledgeNode(nodeId: string) {
+    return hasStudyModuleForKnowledgeNodeId(nodeId)
+  }
+
+  function getNuclearReason(nodeId: string) {
+    return nuclearReasonByNodeId[nodeId]
+  }
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -545,10 +874,126 @@ function AdaptiveStudyPlatform() {
   }, [levelLockSource, levelLockUntil])
 
   useEffect(() => {
+    let cancelled = false
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setIsStudyModuleLoading(true)
+
+    loadStudyModuleByNodeId(effectiveStudyNodeId)
+      .then((module) => {
+        if (cancelled) {
+          return
+        }
+
+        setCurrentStudyModule(module)
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsStudyModuleLoading(false)
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [effectiveStudyNodeId])
+
+  useEffect(() => {
+    const neighborIds = journeyEdges
+      .filter(
+        (edge) => edge.from === effectiveStudyNodeId || edge.to === effectiveStudyNodeId,
+      )
+      .flatMap((edge) => [edge.from, edge.to])
+      .filter((nodeId, index, items) => items.indexOf(nodeId) === index)
+
+    neighborIds.forEach((nodeId) => {
+      if (dynamicStatusByNodeId[nodeId] !== 'locked') {
+        preloadStudyModuleByNodeId(nodeId)
+      }
+    })
+  }, [dynamicStatusByNodeId, effectiveStudyNodeId])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return
+    }
+
+    window.localStorage.setItem(
+      KNOWLEDGE_BY_NODE_STORAGE_KEY,
+      JSON.stringify(knowledgeByNodeId),
+    )
+  }, [knowledgeByNodeId])
+
+  useEffect(() => {
+    const themeIds = getThemes(mathKnowledgeGraph).map((theme) => theme.id)
+    if (selectedKnowledgeThemeId === null) {
+      return
+    }
+
+    if (!themeIds.includes(selectedKnowledgeThemeId)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSelectedKnowledgeThemeId(defaultKnowledgeThemeId)
+      return
+    }
+
+    const subthemes = getSubthemesByTheme(mathKnowledgeGraph, selectedKnowledgeThemeId)
+    if (
+      expandedKnowledgeSubthemeId &&
+      !subthemes.some((subtheme) => subtheme.id === expandedKnowledgeSubthemeId)
+    ) {
+      setExpandedKnowledgeSubthemeId(null)
+    }
+  }, [expandedKnowledgeSubthemeId, selectedKnowledgeThemeId])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return
+    }
+
+    if (expandedKnowledgeSubthemeId) {
+      window.localStorage.setItem(
+        LAST_OPEN_SUBTHEME_STORAGE_KEY,
+        expandedKnowledgeSubthemeId,
+      )
+      return
+    }
+
+    window.localStorage.removeItem(LAST_OPEN_SUBTHEME_STORAGE_KEY)
+  }, [expandedKnowledgeSubthemeId])
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setKnowledgeByNodeId((current) => {
+      const nextValue = Number(practiceState.adaptiveState.currentLevel.toFixed(3))
+      const targetKnowledgeNodeIds = getKnowledgeNodeIdsForStudyModuleNodeId(
+        practiceState.nodeId,
+      )
+      const changedTargets = targetKnowledgeNodeIds.some(
+        (nodeId) => current[nodeId] !== nextValue,
+      )
+
+      if (current[practiceState.nodeId] === nextValue && !changedTargets) {
+        return current
+      }
+
+      const nextState = {
+        ...current,
+        [practiceState.nodeId]: nextValue,
+      }
+
+      targetKnowledgeNodeIds.forEach((nodeId) => {
+        nextState[nodeId] = nextValue
+      })
+
+      return nextState
+    })
+  }, [practiceState.adaptiveState.currentLevel, practiceState.nodeId])
+
+  useEffect(() => {
     if (!pendingPracticeAdvance) {
       return
     }
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setPendingPracticeAdvance(false)
     setPracticeState((current) => {
       if (current.finished || current.currentIndex >= current.steps.length - 1) {
@@ -560,7 +1005,7 @@ function AdaptiveStudyPlatform() {
         currentIndex: current.currentIndex + 1,
       }
     })
-    setPracticeStepStartedAt(Date.now())
+    setPracticeStepStartedAt(getTimestamp())
   }, [pendingPracticeAdvance])
 
   function applyLevelSelection(
@@ -590,7 +1035,7 @@ function AdaptiveStudyPlatform() {
       }
     }
 
-    const nextLockUntil = Date.now() + LEVEL_LOCK_DAYS * 24 * 60 * 60 * 1000
+    const nextLockUntil = getTimestamp() + LEVEL_LOCK_DAYS * 24 * 60 * 60 * 1000
     setSelectedLevel(nextLevel)
     setLevelLockUntil(nextLockUntil)
     setLevelLockSource(source)
@@ -605,21 +1050,105 @@ function AdaptiveStudyPlatform() {
     navigate('/simulado')
   }
 
-  function startPracticeSession(
+  function handleSelectKnowledgeTheme(themeId: string) {
+    setSelectedKnowledgeThemeId((current) => (current === themeId ? null : themeId))
+    setExpandedKnowledgeSubthemeId(null)
+    setSelectedKnowledgeFocusNodeId(null)
+  }
+
+  function handleToggleKnowledgeSubtheme(subthemeId: string) {
+    setExpandedKnowledgeSubthemeId((current) => {
+      const nextValue = current === subthemeId ? null : subthemeId
+      if (current === subthemeId) {
+        setSelectedKnowledgeFocusNodeId(null)
+      }
+      return nextValue
+    })
+  }
+
+  function handleSelectKnowledgeStudy(nodeId: string) {
+    const knowledgeNode = getNodeById(mathKnowledgeGraph, nodeId)
+    if (!knowledgeNode) {
+      return
+    }
+
+    const themeId = resolveThemeIdForNode(knowledgeNode)
+    const subthemeId = resolveSubthemeIdForNode(knowledgeNode)
+
+    if (themeId) {
+      setSelectedKnowledgeThemeId(themeId)
+    }
+
+    if (subthemeId) {
+      setExpandedKnowledgeSubthemeId(subthemeId)
+    }
+
+    setSelectedKnowledgeFocusNodeId(nodeId)
+
+    const mappedStudyNodeId =
+      resolveStudyModuleNodeIdForKnowledgeNodeId(nodeId) ??
+      (subthemeId
+        ? resolveStudyModuleNodeIdForKnowledgeNodeId(subthemeId)
+        : null)
+
+    if (mappedStudyNodeId) {
+      setSelectedJourneyNodeId(mappedStudyNodeId)
+    }
+  }
+
+  async function startPracticeSessionForKnowledgeNode(
+    nodeId: string,
+    mode: 'fixed' | 'auto' = 'auto',
+  ) {
+    const mappedStudyNodeId =
+      resolveStudyModuleNodeIdForKnowledgeNodeId(nodeId) ??
+      resolveStudyModuleNodeIdForKnowledgeNodeId(
+        resolveSubthemeIdForNode(getNodeById(mathKnowledgeGraph, nodeId)),
+      )
+
+    if (!mappedStudyNodeId) {
+      return
+    }
+
+    handleSelectKnowledgeStudy(nodeId)
+
+    const module = await loadStudyModuleByNodeId(mappedStudyNodeId)
+    setCurrentStudyModule(module)
+    setPracticeState(
+      createPracticeSessionState(
+        selectedLevel,
+        examResult,
+        mode,
+        mode === 'fixed' ? selectedPracticeQuestionCount : null,
+        mappedStudyNodeId,
+        module,
+        knowledgeByNodeId[mappedStudyNodeId],
+      ),
+    )
+    setPracticeStepStartedAt(getTimestamp())
+    navigate('/questoes')
+  }
+
+  async function startPracticeSession(
     mode: 'fixed' | 'auto',
-    topic = currentSuggestedContent.topic,
+    topic = currentStudyLabel,
     count = selectedPracticeQuestionCount,
   ) {
     void topic
+    const module = await loadStudyModuleByNodeId(effectiveStudyNodeId)
+    setCurrentStudyModule(module)
     setPracticeState(
       createPracticeSessionState(
         selectedLevel,
         examResult,
         mode,
         mode === 'fixed' ? count : null,
+        effectiveStudyNodeId,
+        module,
+        knowledgeByNodeId[effectiveStudyNodeId],
       ),
     )
-    setPracticeStepStartedAt(Date.now())
+    setPracticeStepStartedAt(getTimestamp())
     navigate('/questoes')
   }
 
@@ -725,7 +1254,7 @@ function AdaptiveStudyPlatform() {
 
       const elapsedSeconds = Math.max(
         8,
-        Math.round((Date.now() - practiceStepStartedAt) / 1000),
+        Math.round((getTimestamp() - practiceStepStartedAt) / 1000),
       )
 
       setPracticeState((current) => {
@@ -735,7 +1264,7 @@ function AdaptiveStudyPlatform() {
           return current
         }
 
-        const currentQuestion = ratioProportionQuestions.find(
+        const currentQuestion = currentPracticeModule.questions.find(
           (question) => question.id === currentStep.questionId,
         )
 
@@ -752,6 +1281,7 @@ function AdaptiveStudyPlatform() {
         const nextAttempts = [...current.attempts, evaluation.attempt]
         const nextPlan = buildNextStudySteps({
           adaptiveState: evaluation.adaptiveState,
+          module: currentPracticeModule,
         })
         const uniqueNextSteps = nextPlan.nextSteps.map((step, index) => {
           const stepCounter = current.steps.length + index + 1
@@ -825,7 +1355,7 @@ function AdaptiveStudyPlatform() {
         ...current,
         currentIndex: Math.max(0, Math.min(nextIndex, current.steps.length - 1)),
       }))
-      setPracticeStepStartedAt(Date.now())
+      setPracticeStepStartedAt(getTimestamp())
       return
     }
 
@@ -982,9 +1512,26 @@ function AdaptiveStudyPlatform() {
     const questionSteps = practiceState.steps.filter(
       (step): step is Extract<StudyStep, { type: 'question' }> => step.type === 'question',
     )
-    const currentQuestionStepIndex = Math.max(
+    let practiceQuestionCounter = 0
+    const practiceProgressEntries = practiceState.steps.map((step) => {
+      if (step.type === 'question') {
+        practiceQuestionCounter += 1
+        return {
+          id: step.id,
+          kind: 'question' as const,
+          label: String(practiceQuestionCounter),
+        }
+      }
+
+      return {
+        id: step.id,
+        kind: step.contentKind === 'review' ? ('review' as const) : ('video' as const),
+        label: step.contentKind === 'review' ? 'R' : 'V',
+      }
+    })
+    const currentPracticeEntryIndex = Math.max(
       0,
-      questionSteps.findIndex((step) => step.id === currentPracticeStep?.id),
+      practiceState.steps.findIndex((step) => step.id === currentPracticeStep?.id),
     )
     const lastAttempt = practiceState.attempts.at(-1)
     const canAdvancePractice =
@@ -1010,6 +1557,129 @@ function AdaptiveStudyPlatform() {
         : undefined
     const needsPracticeConfirmation =
       currentDraftAnswer !== undefined && currentDraftAnswer !== currentConfirmedAnswer
+    const masteryPercent = Math.round(practiceState.mastery * 100)
+    const confidencePercent = Math.round(practiceState.adaptiveState.confidence * 100)
+    const activeDifficulty =
+      practiceQuestion?.difficulty ??
+      (practiceState.adaptiveState.currentLevel < 0.3
+        ? 'facil'
+        : practiceState.adaptiveState.currentLevel < 0.75
+          ? 'medio'
+          : 'dificil')
+    const difficultyLabel =
+      activeDifficulty === 'facil'
+        ? 'Passo mais leve'
+        : activeDifficulty === 'medio'
+          ? 'Desafio equilibrado'
+          : 'Desafio avancado'
+    const confidenceLabel =
+      confidencePercent < 40
+        ? 'Ainda faltam respostas para o sistema ter certeza do seu nivel.'
+        : confidencePercent < 70
+          ? 'O sistema ja tem bons sinais, mas ainda esta ajustando sua leitura.'
+          : 'O sistema ja esta bem seguro sobre onde voce esta neste conteudo.'
+    const finishLabel =
+      practiceState.mode === 'fixed'
+        ? `Depois de ${manualStopThreshold} questoes, voce decide se continua ou encerra.`
+        : masteryPercent >= Math.round(practiceState.targetMastery * 100)
+          ? 'Voce esta perto da faixa de consolidacao.'
+          : `A sessao vai ate voce se aproximar de ${Math.round(practiceState.targetMastery * 100)}% de dominio.`
+    const attemptImpactLabel = lastAttempt
+      ? lastAttempt.delta >= 0.06
+        ? 'Essa resposta puxou seu nivel para cima com forca.'
+        : lastAttempt.delta > 0
+          ? 'Essa resposta ajudou voce a subir um pouco.'
+          : lastAttempt.delta <= -0.06
+            ? 'Essa resposta mostrou um ponto que ainda precisa de reforco.'
+            : 'Essa resposta ajustou pouco a leitura do sistema.'
+      : ''
+    const contentEmbedUrl =
+      currentPracticeStep?.type === 'content' && practiceContentStep?.resourceUrl
+        ? getYoutubeEmbedUrl(practiceContentStep.resourceUrl)
+        : null
+    const sessionCurveEntries = Array.from(
+      practiceState.adaptiveState.history.reduce<
+        Map<
+          number,
+          {
+            step: number
+            levelAfter: number
+            action: AdaptiveKCState['history'][number]['action']
+            isCorrect: boolean | undefined
+            label: string
+          }
+        >
+      >((entriesByStep, entry) => {
+        if (entry.action === 'stop') {
+          return entriesByStep
+        }
+
+        entriesByStep.set(entry.step, {
+          step: entry.step,
+          levelAfter: entry.levelAfter,
+          action: entry.action,
+          isCorrect: entry.isCorrect,
+          label:
+            entry.action === 'review'
+              ? 'Revisao'
+              : entry.action === 'video'
+                ? 'Video'
+                : `Passo ${entry.step}`,
+        })
+
+        return entriesByStep
+      }, new Map()).values(),
+    )
+    const chartWidth = 360
+    const chartHeight = 180
+    const chartPadding = { top: 18, right: 18, bottom: 28, left: 26 }
+    const chartInnerWidth = chartWidth - chartPadding.left - chartPadding.right
+    const chartInnerHeight = chartHeight - chartPadding.top - chartPadding.bottom
+    const maxChartStep = Math.max(
+      AUTO_PRACTICE_MIN_QUESTIONS,
+      sessionCurveEntries.at(-1)?.step ?? 0,
+      1,
+    )
+    const curvePoints = sessionCurveEntries.map((entry) => {
+      const x =
+        chartPadding.left + (entry.step / maxChartStep) * chartInnerWidth
+      const y =
+        chartPadding.top + (1 - entry.levelAfter) * chartInnerHeight
+      return { ...entry, x, y }
+    })
+    const curvePath = curvePoints.length
+      ? curvePoints
+          .map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`)
+          .join(' ')
+      : ''
+    const currentLevelGuideY =
+      chartPadding.top + (1 - practiceState.adaptiveState.currentLevel) * chartInnerHeight
+    const confidenceTone =
+      confidencePercent < 40
+        ? 'Leitura inicial'
+        : confidencePercent < 70
+          ? 'Leitura media'
+          : 'Leitura alta'
+    const currentTrend =
+      practiceState.adaptiveState.recentDeltaHistory.at(-1) ?? 0
+    const trendLabel =
+      currentTrend > 0.02
+        ? 'Em subida'
+        : currentTrend < -0.02
+          ? 'Oscilou agora'
+          : 'Quase estavel'
+    const nextMoveLabel =
+      practiceState.finished
+        ? 'Sessao concluida'
+        : practiceQuestion
+          ? difficultyLabel
+          : currentPracticeStep?.type === 'content'
+            ? 'Revisar e voltar'
+            : 'Ajuste em andamento'
+    const chartSummary =
+      questionsAnswered === 0
+        ? 'A curva aparece conforme a sessao comeca.'
+        : 'A linha mostra a evolucao do dominio ao longo da sessao.'
 
     return (
       <main className="page">
@@ -1051,6 +1721,39 @@ function AdaptiveStudyPlatform() {
                     <p>{practiceContentStep.exampleResolution}</p>
                   </div>
                 ) : null}
+                {practiceContentStep.contentKind === 'video' &&
+                practiceContentStep.resourceUrl ? (
+                  <div className="study-step__resource">
+                    {contentEmbedUrl ? (
+                      <div className="study-step__embed">
+                        <iframe
+                          src={contentEmbedUrl}
+                          title={practiceContentStep.title}
+                          loading="lazy"
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                          referrerPolicy="strict-origin-when-cross-origin"
+                          allowFullScreen
+                        />
+                      </div>
+                    ) : null}
+                    <div className="study-step__resource-body">
+                      <div>
+                        <strong>{practiceContentStep.resourceLabel ?? 'Ver video'}</strong>
+                        {practiceContentStep.resourceMeta ? (
+                          <p>{practiceContentStep.resourceMeta}</p>
+                        ) : null}
+                      </div>
+                      <a
+                        className="study-step__resource-link"
+                        href={practiceContentStep.resourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Abrir no YouTube
+                      </a>
+                    </div>
+                  </div>
+                ) : null}
                 <div className="study-step__goal">
                   <strong>Objetivo imediato</strong>
                   <p>{practiceContentStep.goal}</p>
@@ -1062,7 +1765,21 @@ function AdaptiveStudyPlatform() {
                   <span className="question-card__difficulty">
                     {practiceQuestion.difficulty} · {practiceQuestion.stem}
                   </span>
-                  <p>{practiceQuestion.prompt}</p>
+                  <div className="question-rich-text">
+                    {renderRichQuestionText(practiceQuestion.prompt)}
+                  </div>
+                  {practiceQuestion.statementImageUrls?.length ? (
+                    <div className="question-card__media">
+                      {practiceQuestion.statementImageUrls.map((imageUrl, index) => (
+                        <AssetImage
+                          key={`${practiceQuestion.id}-statement-${imageUrl}`}
+                          src={imageUrl}
+                          alt={`Figura da questao ${practiceQuestion.stem} ${index + 1}`}
+                          className="question-card__image"
+                        />
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="options-list">
@@ -1089,7 +1806,20 @@ function AdaptiveStudyPlatform() {
                         disabled={practiceState.finished}
                       >
                         <span>{String.fromCharCode(65 + index)}</span>
-                        {option.text}
+                        <div className="option-button__content">
+                          {option.imageUrl ? (
+                            <AssetImage
+                              src={option.imageUrl}
+                              alt={`Alternativa ${String.fromCharCode(65 + index)}`}
+                              className="option-button__image"
+                            />
+                          ) : null}
+                          {option.text ? (
+                            <div className="option-button__text">
+                              {renderRichQuestionText(option.text)}
+                            </div>
+                          ) : null}
+                        </div>
                       </button>
                     )
                   })}
@@ -1181,123 +1911,148 @@ function AdaptiveStudyPlatform() {
             <div className="practice-rail">
               <QuestionProgress
                 total={questionSteps.length}
-                currentIndex={currentQuestionStepIndex}
+                currentIndex={currentPracticeEntryIndex}
                 answers={practiceState.answers}
                 correctById={Object.fromEntries(
                   questionSteps.map((step) => {
-                    const question = ratioProportionQuestions.find(
+                    const question = currentPracticeModule.questions.find(
                       (item) => item.id === step.questionId,
                     )
                     return [step.id, question?.correctIndex ?? 0]
                   }),
                 )}
                 questionIds={questionSteps.map((step) => step.id)}
+                entries={practiceProgressEntries}
                 revealResults
                 title="Mapa da sessao"
-                pendingLegend="Cada resposta confirmada ja aparece no mapa: verde para acerto e vermelho para erro."
-                resultsLegend="Cada resposta confirmada ja aparece no mapa: verde para acerto e vermelho para erro."
+                pendingLegend="Questoes aparecem numeradas. Revisoes entram como R e videos entram como V entre um passo e outro."
+                resultsLegend="Verde marca acerto, vermelho marca erro, amarelo mostra revisao e roxo mostra video."
                 onSelect={(index) => {
-                  const targetQuestionStep = questionSteps[index]
-                  const absoluteIndex = practiceState.steps.findIndex(
-                    (step) => step.id === targetQuestionStep?.id,
-                  )
-                  if (absoluteIndex >= 0) {
-                    changeQuestion('practice', absoluteIndex)
+                  const targetStep = practiceState.steps[index]
+                  if (targetStep) {
+                    changeQuestion('practice', index)
                   }
                 }}
               />
 
-              <div className="practice-rail__header">
-                <strong>Sessao atual</strong>
-                <span>{Math.round(practiceState.mastery * 100)} / 100</span>
-              </div>
+              <div className="session-graph-panel">
+                <div className="session-graph-panel__header">
+                  <div>
+                    <strong>Curva da sessao</strong>
+                    <p>{chartSummary}</p>
+                  </div>
+                  <div className="session-graph-panel__badges">
+                    <span className="session-badge session-badge--mastery">
+                      Dominio {masteryPercent}%
+                    </span>
+                    <span className="session-badge session-badge--confidence">
+                      {confidenceTone} {confidencePercent}%
+                    </span>
+                  </div>
+                </div>
 
-              <div className="mastery-meter">
-                <div
-                  className="mastery-meter__fill"
-                  style={{ width: `${Math.round(practiceState.mastery * 100)}%` }}
-                />
-              </div>
-
-              <div className="practice-rail__stats">
-                <div>
-                  <span>Dominio atual</span>
-                  <strong>{Math.round(practiceState.mastery * 100)}%</strong>
-                </div>
-                <div>
-                  <span>Dificuldade</span>
-                  <strong>
-                    {practiceQuestion?.difficulty ??
-                      (practiceState.adaptiveState.currentLevel < 0.3
-                        ? 'facil'
-                        : practiceState.adaptiveState.currentLevel < 0.75
-                          ? 'medio'
-                          : 'dificil')}
-                  </strong>
-                </div>
-                <div>
-                  <span>Questoes na sessao</span>
-                  <strong>{questionsAnswered}</strong>
-                </div>
-                <div>
-                  <span>Confianca</span>
-                  <strong>{Math.round(practiceState.adaptiveState.confidence * 100)}%</strong>
-                </div>
-                <div>
-                  <span>Sequencia recente</span>
-                  <strong>
-                    {practiceState.adaptiveState.correctStreak} acertos ·{' '}
-                    {practiceState.adaptiveState.wrongStreak} erros
-                  </strong>
-                </div>
-                <div>
-                  <span>Encerramento</span>
-                  <strong>
-                    {practiceState.mode === 'fixed'
-                      ? `minimo de ${manualStopThreshold} questoes; depois voce decide ou vai ate ${Math.round(practiceState.targetMastery * 100)}%`
-                      : `${Math.round(practiceState.mastery * 100)}% de ${Math.round(practiceState.targetMastery * 100)}% entre ${AUTO_PRACTICE_MIN_QUESTIONS} e ${AUTO_PRACTICE_MAX_INTERACTIONS} interacoes`}
-                    </strong>
-                </div>
-              </div>
-
-              {lastAttempt && (
-                <div className="bkt-box">
-                  <strong>Motor BKT simplificado</strong>
-                  <div className="bkt-box__grid">
-                    <div>
-                      <span>Prior</span>
-                      <strong>{Math.round(lastAttempt.masteryBefore * 100)}%</strong>
+                <div className="session-graph">
+                  <div className="session-graph__chart">
+                    <svg viewBox={`0 0 ${chartWidth} ${chartHeight}`} role="img" aria-label="Curva de evolucao da sessao">
+                      <line
+                        className="session-graph__gridline"
+                        x1={chartPadding.left}
+                        x2={chartWidth - chartPadding.right}
+                        y1={chartPadding.top}
+                        y2={chartPadding.top}
+                      />
+                      <line
+                        className="session-graph__gridline"
+                        x1={chartPadding.left}
+                        x2={chartWidth - chartPadding.right}
+                        y1={chartPadding.top + chartInnerHeight / 2}
+                        y2={chartPadding.top + chartInnerHeight / 2}
+                      />
+                      <line
+                        className="session-graph__gridline"
+                        x1={chartPadding.left}
+                        x2={chartWidth - chartPadding.right}
+                        y1={chartPadding.top + chartInnerHeight}
+                        y2={chartPadding.top + chartInnerHeight}
+                      />
+                      <line
+                        className="session-graph__guide"
+                        x1={chartPadding.left}
+                        x2={chartWidth - chartPadding.right}
+                        y1={currentLevelGuideY}
+                        y2={currentLevelGuideY}
+                      />
+                      {curvePath ? (
+                        <path className="session-graph__path" d={curvePath} />
+                      ) : null}
+                      {curvePoints.map((point) => (
+                        <g key={`${point.step}-${point.label}`}>
+                          <circle
+                            className={`session-graph__point ${
+                              point.action === 'review'
+                                ? 'session-graph__point--review'
+                                : point.action === 'video'
+                                  ? 'session-graph__point--video'
+                                  : point.action === 'stop'
+                                    ? 'session-graph__point--stop'
+                                    : point.isCorrect === true
+                                      ? 'session-graph__point--correct'
+                                    : point.isCorrect === false
+                                      ? 'session-graph__point--wrong'
+                                      : 'session-graph__point--pending'
+                            }`}
+                            cx={point.x}
+                            cy={point.y}
+                            r={4.8}
+                          />
+                        </g>
+                      ))}
+                    </svg>
+                    <div className="session-graph__axis session-graph__axis--y">
+                      <span>100%</span>
+                      <span>50%</span>
+                      <span>0%</span>
                     </div>
-                    <div>
-                      <span>Esperado</span>
-                      <strong>{Math.round(lastAttempt.expectedSuccess * 100)}%</strong>
-                    </div>
-                    <div>
-                      <span>Surpresa</span>
-                      <strong>{lastAttempt.surprise.toFixed(2)}</strong>
-                    </div>
-                    <div>
-                      <span>Peso</span>
-                      <strong>{lastAttempt.evidenceWeight.toFixed(2)}</strong>
-                    </div>
-                    <div>
-                      <span>Puxao ao prior</span>
-                      <strong>{lastAttempt.priorPull.toFixed(2)}</strong>
-                    </div>
-                    <div>
-                      <span>Delta</span>
-                      <strong>
-                        {lastAttempt.delta > 0 ? '+' : ''}
-                        {lastAttempt.delta.toFixed(2)}
-                      </strong>
+                    <div className="session-graph__axis session-graph__axis--x">
+                      <span>Inicio</span>
+                      <span>Etapas</span>
+                      <span>Agora</span>
                     </div>
                   </div>
-                  <p>
-                    Level novo = level atual + resultado versus esperado, ponderado pela
-                    dificuldade da questao e por um pequeno retorno ao nivel inicial.
-                  </p>
+
+                  <div className="session-graph__legend">
+                    <span><i className="session-graph__legend-dot session-graph__legend-dot--correct" />Acerto</span>
+                    <span><i className="session-graph__legend-dot session-graph__legend-dot--wrong" />Erro</span>
+                    <span><i className="session-graph__legend-dot session-graph__legend-dot--review" />Revisao</span>
+                    <span><i className="session-graph__legend-dot session-graph__legend-dot--video" />Video</span>
+                  </div>
+
+                  <div className="session-graph__meta session-graph__meta--bottom">
+                    <div>
+                      <span>Ritmo</span>
+                      <strong>{trendLabel}</strong>
+                    </div>
+                    <div>
+                      <span>Sessao</span>
+                      <strong>{questionsAnswered} respostas</strong>
+                    </div>
+                    <div>
+                      <span>Proximo passo</span>
+                      <strong>{nextMoveLabel}</strong>
+                    </div>
+                  </div>
+
+                  <div className="session-graph__notes">
+                    <p>{confidenceLabel}</p>
+                    <p>{finishLabel}</p>
+                    {lastAttempt ? (
+                      <p>
+                        Ultimo ajuste: {attemptImpactLabel}
+                      </p>
+                    ) : null}
+                  </div>
                 </div>
-              )}
+              </div>
 
             </div>
           </aside>
@@ -1501,252 +2256,204 @@ function AdaptiveStudyPlatform() {
           element={
             <main className="page">
               <section className="dashboard-grid">
-                <article className="panel panel--hero panel--level-hero">
-                  <div className="dashboard-level-hero">
-                    <div
-                      className={`dashboard-level-hero__badge dashboard-level-hero__badge--${selectedLevel}`}
-                    >
+                <section className="dashboard-top">
+                  <article className="panel panel--level-hero panel--level-hero-compact">
+                    <div className="dashboard-level-hero dashboard-level-hero--compact">
                       <div
-                        className={`level-figure level-figure--${selectedLevel}`}
-                        aria-hidden="true"
+                        className={`dashboard-level-hero__badge dashboard-level-hero__badge--${selectedLevel}`}
                       >
-                        <LevelIllustration levelKey={selectedLevel} />
+                        <div
+                          className={`level-figure level-figure--${selectedLevel}`}
+                          aria-hidden="true"
+                        >
+                          <LevelIllustration levelKey={selectedLevel} />
+                        </div>
+                      </div>
+
+                      <div className="dashboard-level-hero__content">
+                        <span className="eyebrow">Nivel atual</span>
+                        <h2>{currentLevelOption.title}</h2>
+                        <p>{currentLevelOption.descriptor}</p>
+
+                        <div className="dashboard-level-hero__xp">
+                          <div className="dashboard-level-hero__xp-topline">
+                            <span>XP de hoje</span>
+                            <strong>{currentXpStat.value}</strong>
+                          </div>
+                          <p>{currentXpStat.note}</p>
+                        </div>
+
+                        <div className="dashboard-level-hero__progress">
+                          <div className="dashboard-level-hero__progress-topline">
+                            <strong>
+                              {nextLevelOption
+                                ? `Rumo a ${nextLevelOption.title}`
+                                : 'Nivel maximo atual'}
+                            </strong>
+                            <span>
+                              {nextLevelOption
+                                ? `${progressToNextLevel}%`
+                                : '100%'}
+                            </span>
+                          </div>
+                          <div className="dashboard-level-hero__progress-bar">
+                            <div
+                              className="dashboard-level-hero__progress-fill"
+                              style={{ width: `${progressToNextLevel}%` }}
+                            />
+                          </div>
+                          <p>
+                            {nextLevelOption
+                              ? `Faltam ${remainingNodesToNextLevel} blocos para ${nextLevelOption.title}.`
+                              : 'Todos os blocos principais ja estao liberados.'}
+                          </p>
+                        </div>
+
+                        <div className="dashboard-level-hero__weekly">
+                          <div className="dashboard-level-hero__weekly-topline">
+                            <span>Performance semanal</span>
+                            <strong>{currentXpStat.value}</strong>
+                          </div>
+                          <svg
+                            viewBox={`0 0 ${weeklyPerformanceTrend.width} ${weeklyPerformanceTrend.height}`}
+                            aria-hidden="true"
+                          >
+                            <polyline points={weeklyPerformanceTrend.polyline} />
+                            {weeklyPerformanceTrend.points.map((point, index) => (
+                              <circle
+                                key={`${point.label}-${point.x}-${point.y}`}
+                                cx={point.x}
+                                cy={point.y}
+                                r={index === weeklyPerformanceTrend.points.length - 1 ? 3.8 : 3.2}
+                              />
+                            ))}
+                          </svg>
+                          <div className="dashboard-level-hero__weekly-axis">
+                            {weeklyPerformanceTrend.points.map((point) => (
+                              <span key={point.label}>{point.label}</span>
+                            ))}
+                          </div>
+                        </div>
                       </div>
                     </div>
+                  </article>
 
-                    <div className="dashboard-level-hero__content">
-                      <span className="eyebrow">Nivel atual</span>
-                      <h2>{currentLevelOption.title}</h2>
-                      <p>{currentLevelOption.summary}</p>
-
-                      <div className="dashboard-level-hero__progress">
-                        <div className="dashboard-level-hero__progress-topline">
-                          <strong>
-                            {nextLevelOption
-                              ? `Rumo a ${nextLevelOption.title}`
-                              : 'Nivel maximo atual'}
-                          </strong>
-                          <span>
-                            {nextLevelOption
-                              ? `${progressToNextLevel}%`
-                              : '100%'}
-                          </span>
-                        </div>
-                        <div className="dashboard-level-hero__progress-bar">
-                          <div
-                            className="dashboard-level-hero__progress-fill"
-                            style={{ width: `${progressToNextLevel}%` }}
-                          />
-                        </div>
-                        <p>
-                          {nextLevelOption
-                            ? `${unlockedNow} blocos visiveis agora. Faltam ${remainingNodesToNextLevel} para atingir o patamar de ${nextLevelOption.title}.`
-                            : 'Todos os blocos principais da trilha ja estao liberados para voce.'}
-                        </p>
+                  <article className="panel panel--suggested panel--suggested-top">
+                    <div className="panel__header panel__header--compact">
+                      <div>
+                        <span className="eyebrow">Sugestao de tema</span>
+                        <p className="suggested-topic-note">{currentStudyLabel}</p>
                       </div>
-                    </div>
-
-                    <div className="dashboard-level-hero__meta">
-                      <span className={`status-pill status-pill--${selectedLevel}`}>
-                        {currentLevelOption.subtitle}
-                      </span>
-                      <strong>{currentLevelOption.descriptor}</strong>
                       <p className="level-lock-note level-lock-note--dashboard">
                         {levelLocked && levelLockLabel
                           ? `Nivel travado ate ${levelLockLabel}.`
                           : 'Nivel liberado para nova definicao no proximo ciclo.'}
                       </p>
                     </div>
-                  </div>
-                </article>
 
-                <article className="panel panel--journey">
-                  <div className="panel__header">
-                    <div>
-                      <span className="eyebrow">Jornada</span>
-                      <h3>Arvore de conteudos de matematica</h3>
+                    <div className="practice-choice practice-choice--top">
+                      <article className="practice-choice__option practice-choice__option--manual">
+                        <span className="eyebrow">Voce define</span>
+                        <strong>Escolha o tamanho da sessao</strong>
+
+                        <div className="practice-choice__slider">
+                          <div className="practice-choice__slider-topline">
+                            <label htmlFor="practice-question-slider">
+                              Quantidade de questoes
+                            </label>
+                            <strong>{selectedPracticeQuestionCount}</strong>
+                          </div>
+                          <input
+                            id="practice-question-slider"
+                            type="range"
+                            min="10"
+                            max="30"
+                            step="2"
+                            value={selectedPracticeQuestionCount}
+                            onChange={(event) =>
+                              setSelectedPracticeQuestionCount(Number(event.target.value))
+                            }
+                          />
+                        <div className="practice-choice__slider-meta">
+                            <span>
+                              {currentStudyLabel} · dominio atual{' '}
+                              {Math.round(currentNodeMastery * 100)}%
+                            </span>
+                            <strong>{getPracticeTimeEstimate(selectedPracticeQuestionCount)}</strong>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          className="primary-button"
+                          disabled={isStudyModuleLoading}
+                          onClick={() =>
+                            startPracticeSession(
+                              'fixed',
+                              currentStudyLabel,
+                              selectedPracticeQuestionCount,
+                            )
+                          }
+                        >
+                          {isStudyModuleLoading
+                            ? 'Carregando tema...'
+                            : `Comecar com bloco de ${selectedPracticeQuestionCount} questoes`}
+                        </button>
+                      </article>
+
+                      <article className="practice-choice__option practice-choice__option--auto">
+                        <span className="eyebrow">Sistema automatico</span>
+                        <strong>Deixe o sistema conduzir</strong>
+                        <p>
+                          {currentStudyLabel} · leitura atual{' '}
+                          {Math.round(currentNodeMastery * 100)}%
+                        </p>
+                        <div className="practice-choice__auto practice-choice__auto--compact">
+                          <div>
+                            <span>Meta</span>
+                            <strong>90%</strong>
+                          </div>
+                          <div>
+                            <span>Minimo</span>
+                            <strong>{AUTO_PRACTICE_MIN_QUESTIONS} questoes</strong>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="primary-button"
+                          disabled={isStudyModuleLoading}
+                          onClick={() =>
+                            startPracticeSession('auto', currentStudyLabel)
+                          }
+                        >
+                          {isStudyModuleLoading
+                            ? 'Carregando tema...'
+                            : 'Deixar o sistema conduzir'}
+                        </button>
+                      </article>
                     </div>
-                  </div>
-                  <JourneyMap
-                    level={selectedLevel}
-                    selectedNodeId={effectiveJourneyNodeId}
-                    onSelectNode={setSelectedJourneyNodeId}
+                  </article>
+                </section>
+
+                <article className="panel panel--journey panel--knowledge-graph">
+                  <MathKnowledgeDashboard
+                    graph={mathKnowledgeGraph}
+                    masteryMap={knowledgeByNodeId}
+                    selectedThemeId={selectedKnowledgeThemeId}
+                    expandedSubthemeId={expandedKnowledgeSubthemeId}
+                    selectedStudyNodeId={selectedKnowledgeFocusNodeId}
+                    diagnosticStatus={knowledgeDiagnosticStatus}
+                    onSelectTheme={handleSelectKnowledgeTheme}
+                    onToggleSubtheme={handleToggleKnowledgeSubtheme}
+                    onSelectForStudy={handleSelectKnowledgeStudy}
+                    onStartStudy={startPracticeSessionForKnowledgeNode}
+                    onStartDiagnostic={() => startDiagnosticExam()}
+                    resolvePreferredStudyNodeId={resolvePreferredStudyNodeIdForSubtheme}
+                    isStudyAvailableForNode={isStudyAvailableForKnowledgeNode}
+                    getNuclearReason={getNuclearReason}
                   />
                 </article>
 
-                <article className="panel panel--ranking">
-                  <div className="panel__header">
-                    <div>
-                      <span className="eyebrow">Competicao saudavel</span>
-                      <h3>Ranking e XP</h3>
-                    </div>
-                  </div>
-
-                  <div className="ranking-visual">
-                    <div className="ranking-visual__sparkline">
-                      <div className="ranking-visual__summary">
-                        <div>
-                          <span>Tendencia da semana</span>
-                          <strong>{rankingVisual.metricTitle}</strong>
-                        </div>
-                        <p>{rankingVisual.metricNote}</p>
-                      </div>
-                      <div className="ranking-visual__chart">
-                        <div className="ranking-visual__yaxis">
-                          {rankingTrendModel.guides.map((guide) => (
-                            <span key={`${guide.label}-${guide.y}`}>{guide.label} XP</span>
-                          ))}
-                        </div>
-                        <div className="ranking-visual__plot">
-                          <svg
-                            viewBox={`0 0 ${rankingTrendModel.width} ${rankingTrendModel.height}`}
-                            aria-hidden="true"
-                          >
-                            {rankingTrendModel.guides.map((guide) => (
-                              <line
-                                key={`${guide.label}-${guide.y}`}
-                                x1="8"
-                                y1={guide.y}
-                                x2={rankingTrendModel.width - 8}
-                                y2={guide.y}
-                              />
-                            ))}
-                            <polyline points={rankingTrendModel.polyline} />
-                            {rankingTrendModel.points.map((point, index) => (
-                              <circle
-                                key={`${point.x}-${point.y}-${index}`}
-                                cx={point.x}
-                                cy={point.y}
-                                r={index === rankingTrendModel.points.length - 1 ? 4 : 2.8}
-                              />
-                            ))}
-                          </svg>
-                          <div className="ranking-visual__xaxis">
-                            {WEEKDAY_LABELS.map((label) => (
-                              <span key={label}>{label}</span>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="stats-list stats-list--visual">
-                      {rankingByLevel[selectedLevel].map((item, index) => (
-                        <div key={item.label} className="stat-card stat-card--visual">
-                          <div className="stat-card__topline">
-                            <span>{item.label}</span>
-                            <strong>{item.value}</strong>
-                          </div>
-                          <div className="stat-bar">
-                            <div
-                              className="stat-bar__fill"
-                              style={{ width: `${rankingVisual.fills[index] * 100}%` }}
-                            />
-                          </div>
-                          <p>{item.note}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </article>
-
-                <article className="panel panel--suggested">
-                  <div className="panel__header">
-                    <div>
-                      <span className="eyebrow">Proximo conteudo sugerido</span>
-                      <h3>{currentSuggestedContent.topic}</h3>
-                    </div>
-                  </div>
-
-                  <div className="suggested-meta">
-                    <span>
-                      <strong>Agora:</strong> {currentSuggestedContent.reason}
-                    </span>
-                    <span>
-                      <strong>Missao:</strong> {currentSuggestedContent.mission}
-                    </span>
-                    <span>
-                      <strong>Recompensa:</strong> {currentSuggestedContent.reward}
-                    </span>
-                  </div>
-
-                  <div className="practice-choice">
-                    <article className="practice-choice__option practice-choice__option--manual">
-                      <span className="eyebrow">Voce define a sessao</span>
-                      <strong>Escolha o numero de questoes</strong>
-                      <p>
-                        Controle o tamanho do bloco e a estimativa de tempo de estudo.
-                      </p>
-
-                      <div className="practice-choice__slider">
-                        <div className="practice-choice__slider-topline">
-                          <label htmlFor="practice-question-slider">
-                            Quantidade de questoes
-                          </label>
-                          <strong>{selectedPracticeQuestionCount}</strong>
-                        </div>
-                        <input
-                          id="practice-question-slider"
-                          type="range"
-                          min="10"
-                          max="30"
-                          step="2"
-                          value={selectedPracticeQuestionCount}
-                          onChange={(event) =>
-                            setSelectedPracticeQuestionCount(Number(event.target.value))
-                          }
-                        />
-                        <div className="practice-choice__slider-meta">
-                          <span>Minimo de 10 e maximo de 30 questoes</span>
-                          <strong>{getPracticeTimeEstimate(selectedPracticeQuestionCount)}</strong>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        className="primary-button"
-                        onClick={() =>
-                          startPracticeSession(
-                            'fixed',
-                            currentSuggestedContent.topic,
-                            selectedPracticeQuestionCount,
-                          )
-                        }
-                      >
-                        Comecar com bloco de {selectedPracticeQuestionCount} questoes
-                      </button>
-                    </article>
-
-                    <article className="practice-choice__option practice-choice__option--auto">
-                      <span className="eyebrow">Sistema automatico</span>
-                      <strong>Deixe o proprio sistema definir</strong>
-                      <p>
-                        O estudo continua ate o topico atingir consolidacao com mais rigor.
-                      </p>
-                      <div className="practice-choice__auto">
-                        <div>
-                          <span>Meta de dominio</span>
-                          <strong>90%</strong>
-                        </div>
-                        <div>
-                          <span>Minimo</span>
-                          <strong>{AUTO_PRACTICE_MIN_QUESTIONS} questoes</strong>
-                        </div>
-                        <div>
-                          <span>Regra</span>
-                          <strong>Vai ate consolidar ou voce encerrar</strong>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="primary-button"
-                        onClick={() => startPracticeSession('auto', currentSuggestedContent.topic)}
-                      >
-                        Deixar o sistema conduzir
-                      </button>
-                    </article>
-                  </div>
-                </article>
               </section>
             </main>
           }

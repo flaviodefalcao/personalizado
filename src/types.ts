@@ -38,6 +38,23 @@ export interface RankingStat {
   note: string
 }
 
+export interface TopicVideoResource {
+  id: string
+  title: string
+  channel: string
+  url: string
+  durationLabel: string
+  teachingStyle: string
+  priority: number
+}
+
+export interface SuggestedContentData {
+  topic: string
+  reason: string
+  mission: string
+  reward: string
+}
+
 export interface DiagnosticMessage {
   label: string
   detail: string
@@ -54,7 +71,7 @@ export interface MockQuestion {
 }
 
 export type PracticeDifficulty = 'facil' | 'medio' | 'dificil'
-export type PracticeKc = 'razao_proporcao'
+export type PracticeKc = string
 export type PracticeActionType =
   | 'question/easy'
   | 'question/medium'
@@ -69,6 +86,7 @@ export interface PracticeOption {
   text: string
   quality: DistractorQuality
   rationale: string
+  imageUrl?: string
 }
 
 export interface PracticeQuestion {
@@ -81,6 +99,7 @@ export interface PracticeQuestion {
   type: 'multiple_choice'
   hasChartOrTable: boolean
   prompt: string
+  statementImageUrls?: string[]
   stem: string
   options: PracticeOption[]
   correctIndex: number
@@ -101,6 +120,9 @@ export interface StudyContentStep {
   exampleTitle?: string
   examplePrompt?: string
   exampleResolution?: string
+  resourceUrl?: string
+  resourceLabel?: string
+  resourceMeta?: string
   goal: string
 }
 
@@ -111,6 +133,16 @@ export interface StudyQuestionStep {
 }
 
 export type StudyStep = StudyContentStep | StudyQuestionStep
+
+export interface StudyModule {
+  id: string
+  kc: PracticeKc
+  topic: string
+  questions: PracticeQuestion[]
+  contentSteps: Record<string, StudyContentStep>
+  initialMasteryByLevel: Record<LevelKey, number>
+  targetMastery?: number
+}
 
 export interface PracticeAttempt {
   questionId: string

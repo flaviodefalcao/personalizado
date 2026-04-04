@@ -1,10 +1,10 @@
-import { ratioProportionContentSteps, ratioProportionQuestions } from '../data/ratioProportionStudy'
 import type {
   AdaptiveKCState,
   PracticeActionType,
   PracticeAttempt,
   PracticeDifficulty,
   PracticeQuestion,
+  StudyModule,
   StudyContentStep,
   StudyStep,
 } from '../types'
@@ -116,16 +116,17 @@ function sortQuestionPool(
 function nextSupportContent(
   action: Extract<NextAction, { type: 'review' | 'video' }>,
   state: AdaptiveKCState,
+  contentSteps: StudyModule['contentSteps'],
 ): StudyContentStep {
   if (action.type === 'review') {
     return state.currentLevel < 0.45
-      ? ratioProportionContentSteps['review-base']
-      : ratioProportionContentSteps['review-application']
+      ? contentSteps['review-base']
+      : contentSteps['review-application']
   }
 
   return state.currentLevel < 0.38
-    ? ratioProportionContentSteps['video-foundation']
-    : ratioProportionContentSteps['video-interpretation']
+    ? contentSteps['video-foundation']
+    : contentSteps['video-interpretation']
 }
 
 function addHistoryEntry(
@@ -225,11 +226,14 @@ function registerStop(state: AdaptiveKCState) {
   })
 }
 
-export function createAdaptiveKCState(initialLevel: number): AdaptiveKCState {
+export function createAdaptiveKCState(
+  initialLevel: number,
+  kc: AdaptiveKCState['kc'] = 'razao_proporcao',
+): AdaptiveKCState {
   const normalizedInitialLevel = clampMastery(initialLevel)
 
   return {
-    kc: 'razao_proporcao',
+    kc,
     initialLevel: normalizedInitialLevel,
     currentLevel: normalizedInitialLevel,
     previousLevel: normalizedInitialLevel,
@@ -331,13 +335,13 @@ export function chooseNextAction(state: AdaptiveKCState): NextAction {
 }
 
 export function selectNextQuestion(params: {
-  questions?: PracticeQuestion[]
+  questions: PracticeQuestion[]
   difficulty: PracticeDifficulty
   usedQuestionIds: string[]
   currentLevel: number
 }): PracticeQuestion {
   const {
-    questions = ratioProportionQuestions,
+    questions,
     difficulty,
     usedQuestionIds,
     currentLevel,
@@ -501,13 +505,14 @@ export function evaluatePracticeAnswer(params: {
 
 export function buildNextStudySteps(params: {
   adaptiveState: AdaptiveKCState
+  module: StudyModule
 }): {
   adaptiveState: AdaptiveKCState
   nextSteps: StudyStep[]
   shouldStop: boolean
   chosenAction: PracticeActionType
 } {
-  const { adaptiveState } = params
+  const { adaptiveState, module } = params
   const nextAction = chooseNextAction(adaptiveState)
 
   if (nextAction.type === 'stop') {
@@ -520,10 +525,15 @@ export function buildNextStudySteps(params: {
   }
 
   if (nextAction.type === 'review' || nextAction.type === 'video') {
-    const contentStep = nextSupportContent(nextAction, adaptiveState)
+    const contentStep = nextSupportContent(
+      nextAction,
+      adaptiveState,
+      module.contentSteps,
+    )
     const boostedState = applySupportAction(adaptiveState, nextAction, contentStep)
     const followUpDifficulty = resolveQuestionDifficulty(boostedState)
     const followUpQuestion = selectNextQuestion({
+      questions: module.questions,
       difficulty: followUpDifficulty,
       usedQuestionIds: boostedState.questionsUsed,
       currentLevel: boostedState.currentLevel,
@@ -547,6 +557,7 @@ export function buildNextStudySteps(params: {
 
   const desiredDifficulty = actionToDifficulty(nextAction.difficulty)
   const nextQuestion = selectNextQuestion({
+    questions: module.questions,
     difficulty: desiredDifficulty,
     usedQuestionIds: adaptiveState.questionsUsed,
     currentLevel: adaptiveState.currentLevel,

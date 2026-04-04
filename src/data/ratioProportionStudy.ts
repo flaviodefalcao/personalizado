@@ -3,647 +3,654 @@ import type {
   PracticeDifficulty,
   PracticeOption,
   PracticeQuestion,
+  StudyModule,
   StudyContentStep,
 } from '../types'
 
-function option(
-  text: string,
-  quality: PracticeOption['quality'],
-  rationale: string,
-): PracticeOption {
-  return { text, quality, rationale }
-}
+type EnemOptionLetter = 'A' | 'B' | 'C' | 'D' | 'E'
 
-function makeQuestion(params: {
+type EnemQuestionSeed = {
   id: string
-  difficulty: PracticeDifficulty
-  difficultyValue: number
-  diagnosticWeight: number
+  year: number
+  difficultyRank: number
   skill: string
   stem: string
   prompt: string
-  options: PracticeOption[]
-  correctIndex: number
-  explanation: string
-  expectedSeconds: number
+  options: Array<{ letter: EnemOptionLetter; text: string }>
+  correctOption: EnemOptionLetter
+  topDistractor?: EnemOptionLetter
   hasChartOrTable?: boolean
-}): PracticeQuestion {
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value))
+}
+
+function difficultyFromRank(rank: number): PracticeDifficulty {
+  if (rank <= 15) return 'dificil'
+  if (rank <= 30) return 'medio'
+  return 'facil'
+}
+
+function difficultyValueFromRank(rank: number): number {
+  const normalizedRank = clamp(rank, 1, 45)
+  return Number((0.1 + ((45 - normalizedRank) / 44) * 0.8).toFixed(2))
+}
+
+function diagnosticWeightFromRank(
+  rank: number,
+  hasChartOrTable: boolean,
+): number {
+  const difficulty = difficultyFromRank(rank)
+  const base =
+    difficulty === 'dificil' ? 1.1 : difficulty === 'medio' ? 1.02 : 0.95
+  return Number((base + (hasChartOrTable ? 0.04 : 0)).toFixed(2))
+}
+
+function expectedSecondsForDifficulty(
+  difficulty: PracticeDifficulty,
+  hasChartOrTable: boolean,
+): number {
+  const base =
+    difficulty === 'dificil' ? 140 : difficulty === 'medio' ? 110 : 85
+  return base + (hasChartOrTable ? 20 : 0)
+}
+
+function explanationFromSkill(
+  skill: string,
+  correctOption: EnemOptionLetter,
+): string {
+  const skillLower = skill.toLowerCase()
+
+  if (skillLower.includes('escala')) {
+    return `A alternativa ${correctOption} respeita a escala pedida no enunciado, com a conversao correta entre a medida representada e a medida real.`
+  }
+
+  if (
+    skillLower.includes('proporcion') ||
+    skillLower.includes('grandezas') ||
+    skillLower.includes('dependencia')
+  ) {
+    return `A alternativa ${correctOption} preserva a relacao proporcional correta entre as grandezas e aplica o fator de escala no sentido pedido.`
+  }
+
+  if (skillLower.includes('representacoes algebricas')) {
+    return `A alternativa ${correctOption} e a expressao que modela corretamente a relacao entre as grandezas descritas no problema.`
+  }
+
+  if (skillLower.includes('unidades de medida')) {
+    return `A alternativa ${correctOption} e a unica que mantem a razao com as unidades corretas e coerentes com a definicao apresentada.`
+  }
+
+  return `A alternativa ${correctOption} traduz corretamente a relacao de razao e proporcao exigida pelo enunciado.`
+}
+
+function optionsFromEnemSeed(
+  options: EnemQuestionSeed['options'],
+  correctOption: EnemOptionLetter,
+  topDistractor?: EnemOptionLetter,
+): PracticeOption[] {
+  return options.map((optionItem) => {
+    let quality: PracticeOption['quality'] = 'random'
+    let rationale = 'Nao preserva a relacao proporcional pedida no enunciado.'
+
+    if (optionItem.letter === correctOption) {
+      quality = 'targeted'
+      rationale = 'Mantem a relacao correta entre as grandezas comparadas.'
+    } else if (topDistractor && optionItem.letter === topDistractor) {
+      quality = 'near'
+      rationale = 'E uma distracao plausivel, mas erra o fator ou a leitura da razao.'
+    }
+
+    return {
+      text: optionItem.text,
+      quality,
+      rationale,
+    }
+  })
+}
+
+function enemQuestion(seed: EnemQuestionSeed): PracticeQuestion {
+  const difficulty = difficultyFromRank(seed.difficultyRank)
   return {
+    id: seed.id,
     kc: 'razao_proporcao',
     topic: 'Razao e proporcao',
     type: 'multiple_choice',
-    hasChartOrTable: params.hasChartOrTable ?? false,
-    ...params,
+    difficulty,
+    difficultyValue: difficultyValueFromRank(seed.difficultyRank),
+    diagnosticWeight: diagnosticWeightFromRank(
+      seed.difficultyRank,
+      seed.hasChartOrTable ?? false,
+    ),
+    skill: seed.skill,
+    stem: seed.stem,
+    prompt: seed.prompt,
+    options: optionsFromEnemSeed(
+      seed.options,
+      seed.correctOption,
+      seed.topDistractor,
+    ),
+    correctIndex: seed.options.findIndex(
+      (optionItem) => optionItem.letter === seed.correctOption,
+    ),
+    explanation: explanationFromSkill(seed.skill, seed.correctOption),
+    expectedSeconds: expectedSecondsForDifficulty(
+      difficulty,
+      seed.hasChartOrTable ?? false,
+    ),
+    hasChartOrTable: seed.hasChartOrTable ?? false,
   }
 }
 
 export const ratioProportionQuestions: PracticeQuestion[] = [
-  makeQuestion({
-    id: 'rp-e-1',
-    difficulty: 'facil',
-    difficultyValue: 0.16,
-    diagnosticWeight: 0.9,
-    skill: 'razao basica',
-    stem: 'Receita simples',
+  enemQuestion({
+    id: 'rp-enem-2017-143',
+    year: 2017,
+    difficultyRank: 11,
+    skill:
+      'Resolver situacao-problema envolvendo a variacao de grandezas, direta ou inversamente proporcionais.',
+    stem: 'ENEM 2017 · Razao e proporcao',
     prompt:
-      'Uma receita usa 2 xicaras de leite para 4 xicaras de farinha. Qual e a razao entre leite e farinha?',
+      'As 17 h 15 min comeca uma forte chuva, que cai com intensidade constante. Uma piscina em forma de um paralelepipedo retangulo, que se encontrava inicialmente vazia, comeca a acumular a agua da chuva e, as 18 horas, o nivel da agua em seu interior alcanca 20 cm de altura. Nesse instante, e aberto o registro que libera o escoamento da agua por um ralo localizado no fundo dessa piscina, cuja vazao e constante. As 18 h 40 min a chuva cessa e, nesse exato instante, o nivel da agua na piscina baixou para 15 cm. O instante em que a agua dessa piscina terminar de escoar completamente esta compreendido entre',
     options: [
-      option('1:4', 'near', 'Mantem apenas uma das simplificacoes.'),
-      option('1:3', 'random', 'Nao corresponde a nenhuma simplificacao da razao.'),
-      option('1:2', 'targeted', 'Simplifica 2:4 corretamente.'),
-      option('2:1', 'near', 'Inverte a ordem da razao pedida.'),
-      option('4:2', 'random', 'Repete a razao sem simplificar e ainda invertida.'),
+      { letter: 'A', text: '19 h 30 min e 20 h 10 min.' },
+      { letter: 'B', text: '19 h 20 min e 19 h 30 min.' },
+      { letter: 'C', text: '19 h 10 min e 19 h 20 min.' },
+      { letter: 'D', text: '19 h e 19 h 10 min.' },
+      { letter: 'E', text: '18 h 40 min e 19 h.' },
     ],
-    correctIndex: 2,
-    explanation: 'A razao 2:4 pode ser simplificada por 2, resultando em 1:2.',
-    expectedSeconds: 40,
+    correctOption: 'D',
+    topDistractor: 'E',
   }),
-  makeQuestion({
-    id: 'rp-e-2',
-    difficulty: 'facil',
-    difficultyValue: 0.18,
-    diagnosticWeight: 0.9,
-    skill: 'comparacao de grupos',
-    stem: 'Sala de aula',
+  enemQuestion({
+    id: 'rp-enem-2017-150',
+    year: 2017,
+    difficultyRank: 35,
+    skill:
+      'Avaliar proposta de intervencao na realidade utilizando conhecimentos geometricos relacionados a grandezas e medidas.',
+    stem: 'ENEM 2017 · Razao e proporcao',
     prompt:
-      'Em uma sala, ha 12 meninos e 18 meninas. A razao entre meninos e meninas e:',
+      'Uma empresa especializada em conservacao de piscinas utiliza um produto para tratamento da agua cujas especificacoes tecnicas sugerem que seja adicionado 1,5 mL desse produto para cada 1 000 L de agua da piscina. Essa empresa foi contratada para cuidar de uma piscina de base retangular, de profundidade constante igual a 1,7 m, com largura e comprimento iguais a 3 m e 5 m, respectivamente. O nivel da lamina d agua dessa piscina e mantido a 50 cm da borda da piscina. A quantidade desse produto, em mililitro, que deve ser adicionada a essa piscina de modo a atender as suas especificacoes tecnicas e',
     options: [
-      option('2:3', 'targeted', 'Simplifica 12:18 dividindo ambos por 6.'),
-      option('3:2', 'near', 'Inverte a ordem pedida no enunciado.'),
-      option('12:18 nao pode simplificar', 'random', 'Ignora a simplificacao da razao.'),
-      option('1:3', 'random', 'Reduz demais a primeira parcela.'),
-      option('3:5', 'random', 'Nao corresponde aos dados da turma.'),
+      { letter: 'A', text: '11,25.' },
+      { letter: 'B', text: '27,00.' },
+      { letter: 'C', text: '28,80.' },
+      { letter: 'D', text: '32,25.' },
+      { letter: 'E', text: '49,50.' },
     ],
-    correctIndex: 0,
-    explanation: 'A razao 12:18 simplifica para 2:3, dividindo os dois termos por 6.',
-    expectedSeconds: 42,
+    correctOption: 'B',
+    topDistractor: 'D',
   }),
-  makeQuestion({
-    id: 'rp-e-3',
-    difficulty: 'facil',
-    difficultyValue: 0.2,
-    diagnosticWeight: 0.92,
-    skill: 'taxa unitaria',
-    stem: 'Preco por unidade',
+  enemQuestion({
+    id: 'rp-enem-2017-165',
+    year: 2017,
+    difficultyRank: 16,
+    skill:
+      'Utilizar a nocao de escalas na leitura de representacao de situacao do cotidiano.',
+    stem: 'ENEM 2017 · Razao e proporcao',
     prompt:
-      'Se 3 cadernos custam R$ 15, mantendo o mesmo preco por unidade, 1 caderno custa:',
+      'Em uma de suas viagens, um turista comprou uma lembranca de um dos monumentos que visitou. Na base do objeto ha informacoes dizendo que se trata de uma peca em escala 1 : 400, e que seu volume e de 25 cm3. O volume do monumento original, em metro cubico, e de',
     options: [
-      option('R$ 3', 'near', 'Divide por 5 em vez de por 3.'),
-      option('R$ 4', 'random', 'Aproxima sem respeitar a divisao exata.'),
-      option('R$ 5', 'targeted', 'Divide R$ 15 por 3 cadernos.'),
-      option('R$ 6', 'random', 'Soma ou arredonda incorretamente.'),
-      option('R$ 7', 'random', 'Nao corresponde a taxa unitaria.'),
+      { letter: 'A', text: '100.' },
+      { letter: 'B', text: '400.' },
+      { letter: 'C', text: '1 600.' },
+      { letter: 'D', text: '6 250.' },
+      { letter: 'E', text: '10 000.' },
     ],
-    correctIndex: 2,
-    explanation: 'O preco unitario e 15 ÷ 3 = 5 reais por caderno.',
-    expectedSeconds: 40,
+    correctOption: 'C',
+    topDistractor: 'E',
   }),
-  makeQuestion({
-    id: 'rp-e-4',
-    difficulty: 'facil',
-    difficultyValue: 0.21,
-    diagnosticWeight: 0.94,
-    skill: 'taxa km por litro',
-    stem: 'Consumo direto',
+  enemQuestion({
+    id: 'rp-enem-2017-172',
+    year: 2017,
+    difficultyRank: 20,
+    skill:
+      'Avaliar propostas de intervencao na realidade envolvendo variacao de grandezas.',
+    stem: 'ENEM 2017 · Razao e proporcao',
     prompt:
-      'Um carro percorre 120 km com 10 litros de combustivel. A razao entre quilometros e litros e:',
+      'A energia solar vai abastecer parte da demanda de energia do campus de uma universidade brasileira. O projeto inclui 100 m2 de paineis solares nos estacionamentos e, sobre o hospital pediatrico, 100 m2 de paineis para energia eletrica e 200 m2 para energia termica. Suponha que cada metro quadrado de painel solar para energia eletrica gere uma economia de 1 kWh por dia e cada metro quadrado produzindo energia termica permita economizar 0,7 kWh por dia. Em uma segunda fase do projeto, sera aumentada em 75% a area coberta pelos paineis solares que geram energia eletrica. Nessa fase tambem devera ser ampliada a area de cobertura com paineis para geracao de energia termica. Para que a razao entre economia eletrica e termica seja mantida, a economia total diaria, em kWh, passara a ser',
     options: [
-      option('10 km/L', 'near', 'Divide por 12 em vez de por 10.'),
-      option('12 km/L', 'targeted', 'Calcula 120 ÷ 10 corretamente.'),
-      option('15 km/L', 'random', 'Aumenta a taxa sem base nos dados.'),
-      option('20 km/L', 'random', 'Confunde distancia total com taxa.'),
-      option('1200 km/L', 'random', 'Multiplica em vez de dividir.'),
+      { letter: 'A', text: '231.' },
+      { letter: 'B', text: '431.' },
+      { letter: 'C', text: '472.' },
+      { letter: 'D', text: '523.' },
+      { letter: 'E', text: '672.' },
     ],
-    correctIndex: 1,
-    explanation: 'A taxa quilometros por litro e 120 ÷ 10 = 12 km/L.',
-    expectedSeconds: 42,
+    correctOption: 'C',
+    topDistractor: 'B',
   }),
-  makeQuestion({
-    id: 'rp-e-5',
-    difficulty: 'facil',
-    difficultyValue: 0.22,
-    diagnosticWeight: 0.95,
-    skill: 'proporcao direta',
-    stem: 'Suco concentrado',
+  enemQuestion({
+    id: 'rp-enem-2019-145',
+    year: 2019,
+    difficultyRank: 15,
+    skill:
+      'Analisar informacoes envolvendo a variacao de grandezas como recurso para a construcao de argumentacao.',
+    stem: 'ENEM 2019 · Razao e proporcao',
     prompt:
-      'Para fazer suco, mistura-se 1 parte de concentrado para 4 partes de agua. Se forem usadas 8 partes de agua, quantas partes de concentrado serao necessarias?',
+      'Em um jogo on-line, a forca de defesa de cada jogador e diretamente proporcional ao seu nivel e ao quadrado de sua experiencia, enquanto sua forca de ataque e diretamente proporcional a sua experiencia e ao quadrado do seu nivel. Os jogadores iniciam o jogo no nivel 1 com experiencia 1 e possuem forca de ataque 2 e de defesa 1. Durante um jogo, o jogador J1, de nivel 4 e experiencia 5, ira atacar o jogador J2, de nivel 2 e experiencia 6. O jogador J1 venceu esse confronto porque a diferenca entre sua forca de ataque e a forca de defesa de seu oponente era',
     options: [
-      option('1', 'near', 'Mantem a medida inicial sem escalar a razao.'),
-      option('2', 'targeted', 'Se a agua dobrou de 4 para 8, o concentrado tambem dobra.'),
-      option('3', 'random', 'Nao acompanha a proporcao.'),
-      option('4', 'near', 'Confunde a quantidade de agua com concentrado.'),
-      option('8', 'random', 'Toma as duas grandezas como iguais.'),
+      { letter: 'A', text: '112.' },
+      { letter: 'B', text: '88.' },
+      { letter: 'C', text: '60.' },
+      { letter: 'D', text: '28.' },
+      { letter: 'E', text: '24.' },
     ],
-    correctIndex: 1,
-    explanation: 'A agua passou de 4 para 8, ou seja, dobrou. O concentrado tambem dobra: 1 para 2.',
-    expectedSeconds: 45,
+    correctOption: 'B',
+    topDistractor: 'D',
   }),
-  makeQuestion({
-    id: 'rp-e-6',
-    difficulty: 'facil',
-    difficultyValue: 0.24,
-    diagnosticWeight: 0.95,
-    skill: 'escala simples',
-    stem: 'Mapa',
+  enemQuestion({
+    id: 'rp-enem-2019-155',
+    year: 2019,
+    difficultyRank: 36,
+    skill:
+      'Resolver situacao-problema envolvendo a variacao de grandezas, direta ou inversamente proporcionais.',
+    stem: 'ENEM 2019 · Razao e proporcao',
     prompt:
-      'Em um mapa, 1 cm representa 5 km. Se duas cidades estao a 3 cm de distancia no mapa, a distancia real e:',
+      'Tres socios fundaram uma fabrica com investimento inicial de R$ 1 000 000,00 e resolveram considerar que cada um contribuiu com um terco desse valor. Depois, um quarto socio entrou e os quatro investiram mais R$ 800 000,00, cada um com um quarto desse novo valor. Quando venderam a fabrica por R$ 1 800 000,00, decidiram dividir o montante de forma proporcional ao total investido por cada socio. Quais os valores mais proximos, em porcentagens, correspondentes as parcelas financeiras que cada um dos tres socios iniciais e o quarto socio, respectivamente, receberam?',
     options: [
-      option('8 km', 'random', 'Soma em vez de multiplicar.'),
-      option('10 km', 'near', 'Usa 2 cm em vez de 3 cm.'),
-      option('12 km', 'random', 'Aplica um fator sem base.'),
-      option('15 km', 'targeted', 'Multiplica 3 por 5.'),
-      option('20 km', 'near', 'Usa 4 cm por engano.'),
+      { letter: 'A', text: '29,60 e 11,11.' },
+      { letter: 'B', text: '28,70 e 13,89.' },
+      { letter: 'C', text: '25,00 e 25,00.' },
+      { letter: 'D', text: '18,52 e 11,11.' },
+      { letter: 'E', text: '12,96 e 13,89.' },
     ],
-    correctIndex: 3,
-    explanation: 'Cada centimetro vale 5 km. Para 3 cm, a distancia real e 3 × 5 = 15 km.',
-    expectedSeconds: 48,
+    correctOption: 'A',
+    topDistractor: 'B',
   }),
-  makeQuestion({
-    id: 'rp-e-7',
-    difficulty: 'facil',
-    difficultyValue: 0.25,
-    diagnosticWeight: 0.95,
-    skill: 'razao parte total',
-    stem: 'Uso de oculos',
+  enemQuestion({
+    id: 'rp-enem-2019-156',
+    year: 2019,
+    difficultyRank: 8,
+    skill:
+      'Resolver situacao-problema envolvendo a variacao de grandezas, direta ou inversamente proporcionais.',
+    stem: 'ENEM 2019 · Razao e proporcao',
     prompt:
-      'Uma turma tem 20 alunos, dos quais 8 usam oculos. A razao entre alunos que usam oculos e o total de alunos e:',
+      'Para contratar tres maquinas que farao o reparo de vias rurais de um municipio, a prefeitura elaborou um edital em que o valor a ser pago a cada empresa sera inversamente proporcional a idade de uso da maquina cadastrada. As tres empresas vencedoras cadastraram maquinas com 2, 3 e 5 anos de idade de uso. Quanto recebera a empresa que cadastrou a maquina com maior idade de uso?',
     options: [
-      option('2:5', 'targeted', 'Simplifica 8:20 dividindo ambos por 4.'),
-      option('5:2', 'near', 'Inverte a ordem da razao.'),
-      option('8:20 = 4:5', 'near', 'A simplificacao final esta incorreta.'),
-      option('1:4', 'random', 'Nao corresponde aos dados.'),
-      option('8:12', 'random', 'Compara com os que nao usam oculos.'),
+      { letter: 'A', text: 'R$ 3 100,00' },
+      { letter: 'B', text: 'R$ 6 000,00' },
+      { letter: 'C', text: 'R$ 6 200,00' },
+      { letter: 'D', text: 'R$ 15 000,00' },
+      { letter: 'E', text: 'R$ 15 500,00' },
     ],
-    correctIndex: 0,
-    explanation: 'A razao 8:20 simplifica para 2:5 ao dividir os termos por 4.',
-    expectedSeconds: 42,
+    correctOption: 'B',
+    topDistractor: 'C',
   }),
-  makeQuestion({
-    id: 'rp-e-8',
-    difficulty: 'facil',
-    difficultyValue: 0.27,
-    diagnosticWeight: 0.96,
-    skill: 'preco proporcional',
-    stem: 'Arroz',
+  enemQuestion({
+    id: 'rp-enem-2019-162',
+    year: 2019,
+    difficultyRank: 21,
+    skill:
+      'Utilizar a nocao de escalas na leitura de representacao de situacao do cotidiano.',
+    stem: 'ENEM 2019 · Razao e proporcao',
     prompt:
-      'Se 5 kg de arroz custam R$ 25, entao 2 kg custam:',
+      'Comum em lancamentos de empreendimentos imobiliarios, as maquetes de condominios funcionam como uma otima ferramenta de marketing. Em uma maquete projetada em escala de 1 : 200, existe um reservatorio de agua com capacidade de 45 cm3. Quando todas as familias estiverem residindo no condominio, a estimativa e que sejam consumidos 30 000 litros de agua por dia. Em uma eventual falta de agua, o reservatorio cheio sera suficiente para abastecer o condominio por quantos dias?',
     options: [
-      option('R$ 8', 'near', 'Subestima o preco proporcional.'),
-      option('R$ 9', 'random', 'Nao respeita o valor unitario.'),
-      option('R$ 10', 'targeted', 'Cada kg custa R$ 5; para 2 kg, sao R$ 10.'),
-      option('R$ 12', 'random', 'Arredondamento sem criterio.'),
-      option('R$ 15', 'near', 'Usa 3 kg como referencia.'),
+      { letter: 'A', text: '30' },
+      { letter: 'B', text: '15' },
+      { letter: 'C', text: '12' },
+      { letter: 'D', text: '6' },
+      { letter: 'E', text: '3' },
     ],
-    correctIndex: 2,
-    explanation: 'O preco por kg e 25 ÷ 5 = 5 reais. Para 2 kg, o valor e 2 × 5 = 10 reais.',
-    expectedSeconds: 45,
+    correctOption: 'C',
+    topDistractor: 'B',
   }),
-  makeQuestion({
-    id: 'rp-e-9',
-    difficulty: 'facil',
-    difficultyValue: 0.29,
-    diagnosticWeight: 0.96,
-    skill: 'taxa de producao',
-    stem: 'Pecas por hora',
+  enemQuestion({
+    id: 'rp-enem-2019-173',
+    year: 2019,
+    difficultyRank: 1,
+    skill:
+      'Identificar representacoes algebricas que expressem a relacao entre grandezas.',
+    stem: 'ENEM 2019 · Razao e proporcao',
     prompt:
-      'Uma maquina produz 40 pecas em 5 horas. Mantendo a mesma taxa, produz por hora:',
+      'Uma empresa tem diversos funcionarios. Um deles e o gerente, que recebe R$ 1 000,00 por semana. Os outros funcionarios sao diaristas e cada um trabalha 2 dias por semana, recebendo R$ 80,00 por dia trabalhado. Chamando de X a quantidade total de funcionarios da empresa, a quantia Y, em reais, que essa empresa gasta semanalmente para pagar seus funcionarios e expressa por',
     options: [
-      option('5', 'near', 'Divide por 8 em vez de por 5.'),
-      option('6', 'random', 'Nao reflete a divisao exata.'),
-      option('7', 'random', 'Aproxima sem fundamento.'),
-      option('8', 'targeted', 'Divide 40 por 5 horas.'),
-      option('10', 'near', 'Erra o quociente da divisao.'),
+      { letter: 'A', text: 'Y = 80X + 920.' },
+      { letter: 'B', text: 'Y = 80X + 1 000.' },
+      { letter: 'C', text: 'Y = 80X + 1 080.' },
+      { letter: 'D', text: 'Y = 160X + 840.' },
+      { letter: 'E', text: 'Y = 160X + 1 000.' },
     ],
-    correctIndex: 3,
-    explanation: 'A taxa de producao e 40 ÷ 5 = 8 pecas por hora.',
-    expectedSeconds: 44,
+    correctOption: 'D',
+    topDistractor: 'E',
   }),
-  makeQuestion({
-    id: 'rp-e-10',
-    difficulty: 'facil',
-    difficultyValue: 0.3,
-    diagnosticWeight: 0.98,
-    skill: 'divisao igual',
-    stem: 'Partilha simples',
+  enemQuestion({
+    id: 'rp-enem-2019-179',
+    year: 2019,
+    difficultyRank: 25,
+    skill:
+      'Avaliar propostas de intervencao na realidade envolvendo variacao de grandezas.',
+    stem: 'ENEM 2019 · Razao e proporcao',
     prompt:
-      'Se 4 pessoas dividem igualmente 20 fatias de pizza, cada uma recebe:',
+      'Para construir uma piscina de area total interna igual a 40 m2, uma construtora apresentou o seguinte orcamento: R$ 10 000,00 pelo projeto, R$ 40 000,00 pelos custos fixos e R$ 2 500,00 por metro quadrado para a construcao da area interna. Depois, decidiu reduzir o projeto em 50%, aumentar o valor do metro quadrado em 25% e conceder um desconto nos custos fixos de modo que o novo valor total seja 10% menor que o orcamento inicial. O percentual de desconto nos custos fixos devera ser',
     options: [
-      option('4', 'near', 'Divide por 5 em vez de por 4.'),
-      option('5', 'targeted', 'Calcula 20 ÷ 4 corretamente.'),
-      option('6', 'random', 'Sobra fatia inexistente na divisao.'),
-      option('7', 'random', 'Nao corresponde a partilha igual.'),
-      option('8', 'near', 'Confunde com metade da pizza.'),
+      { letter: 'A', text: '23,3%' },
+      { letter: 'B', text: '25,0%' },
+      { letter: 'C', text: '50,0%' },
+      { letter: 'D', text: '87,5%' },
+      { letter: 'E', text: '100,0%' },
     ],
-    correctIndex: 1,
-    explanation: 'A partilha igual de 20 fatias por 4 pessoas da 20 ÷ 4 = 5 fatias para cada uma.',
-    expectedSeconds: 38,
+    correctOption: 'D',
+    topDistractor: 'B',
   }),
-  makeQuestion({
-    id: 'rp-m-1',
-    difficulty: 'medio',
-    difficultyValue: 0.42,
-    diagnosticWeight: 1,
-    skill: 'mistura proporcional',
-    stem: 'Tinta',
+  enemQuestion({
+    id: 'rp-enem-2020-140',
+    year: 2020,
+    difficultyRank: 24,
+    skill: 'Identificar relacoes entre grandezas e unidades de medida.',
+    stem: 'ENEM 2020 · Razao e proporcao',
     prompt:
-      'Para preparar tinta, um pintor mistura azul e branco na razao 3:2. Se ele usar 15 litros de tinta azul, quantos litros de tinta branca devera usar?',
+      'Alguns computadores de bordo mostram o consumo medio de combustivel no formato X litros para cada 100 quilometros percorridos. Outros mostram quantos quilometros o veiculo percorre com 1 litro. Se um computador do tipo A exibe X/100, o valor equivalente no computador do tipo B e obtido pela operacao',
     options: [
-      option('6', 'random', 'Reduz a parte branca sem escalar corretamente.'),
-      option('8', 'near', 'Subestima o valor proporcional.'),
-      option('10', 'targeted', 'Se 3 partes valem 15, cada parte vale 5; 2 partes valem 10.'),
-      option('12', 'near', 'Erra o valor de cada parte.'),
-      option('15', 'random', 'Toma as duas grandezas como iguais.'),
+      { letter: 'A', text: 'X * 100' },
+      { letter: 'B', text: 'X / 100' },
+      { letter: 'C', text: '100 / X' },
+      { letter: 'D', text: '1 / X' },
+      { letter: 'E', text: '1 / (100X)' },
     ],
-    correctIndex: 2,
-    explanation: 'Se 3 partes correspondem a 15 litros, cada parte vale 5 litros. A parte branca tem 2 partes: 10 litros.',
-    expectedSeconds: 62,
+    correctOption: 'C',
+    topDistractor: 'D',
   }),
-  makeQuestion({
-    id: 'rp-m-2',
-    difficulty: 'medio',
-    difficultyValue: 0.44,
-    diagnosticWeight: 1,
-    skill: 'ritmo constante',
-    stem: 'Corredor',
+  enemQuestion({
+    id: 'rp-enem-2020-144',
+    year: 2020,
+    difficultyRank: 15,
+    skill:
+      'Avaliar propostas de intervencao na realidade envolvendo variacao de grandezas.',
+    stem: 'ENEM 2020 · Razao e proporcao',
     prompt:
-      'Um corredor percorre 9 km em 45 minutos. Mantendo o mesmo ritmo, ele percorrera 15 km em:',
+      'Um motociclista vai percorrer 500 km ate seu destino. Sua moto consome 5 litros de gasolina para cada 100 km rodados, e o tanque tem capacidade de 22 litros. O ultimo posto no trajeto, chamado Estrela, fica a 80 km do destino. Ele pretende partir com o tanque cheio e fazer somente duas paradas para reabastecimento, uma na ida e outra na volta, ambas no posto Estrela. No reabastecimento da ida, deve considerar combustivel suficiente para rodar mais 200 km no destino. A quantidade minima de combustivel, em litro, que ele deve reabastecer no posto Estrela na ida e',
     options: [
-      option('60 min', 'near', 'Subestima o tempo.'),
-      option('70 min', 'random', 'Aproxima sem montar a proporcao.'),
-      option('75 min', 'targeted', 'Se 9 km levam 45 min, 15 km levam 75 min.'),
-      option('80 min', 'near', 'Arredonda para cima sem criterio.'),
-      option('90 min', 'random', 'Trata 15 como o dobro de 9.'),
+      { letter: 'A', text: '13.' },
+      { letter: 'B', text: '14.' },
+      { letter: 'C', text: '17.' },
+      { letter: 'D', text: '18.' },
+      { letter: 'E', text: '21.' },
     ],
-    correctIndex: 2,
-    explanation: 'A taxa e 45 ÷ 9 = 5 minutos por km. Para 15 km, o tempo e 15 × 5 = 75 minutos.',
-    expectedSeconds: 66,
+    correctOption: 'C',
+    topDistractor: 'D',
   }),
-  makeQuestion({
-    id: 'rp-m-3',
-    difficulty: 'medio',
-    difficultyValue: 0.46,
-    diagnosticWeight: 1.02,
-    skill: 'partilha proporcional',
-    stem: 'Pesquisa',
+  enemQuestion({
+    id: 'rp-enem-2020-148',
+    year: 2020,
+    difficultyRank: 11,
+    skill:
+      'Avaliar propostas de intervencao na realidade envolvendo variacao de grandezas.',
+    stem: 'ENEM 2020 · Razao e proporcao',
     prompt:
-      'Em uma pesquisa, a razao entre pessoas que preferem o produto A e o produto B e 7:3. Se 120 pessoas participaram e todas escolheram apenas um dos dois produtos, quantas preferem o produto A?',
+      'A fabricacao da Bandeira Nacional toma a largura como base, dividindo-a em 14 modulos iguais. O comprimento deve ter 20 modulos e o raio do circulo azul deve ter 3,5 modulos. Um torcedor deseja confeccionar a maior bandeira possivel a partir de um tecido verde de 180 cm por 150 cm. Qual deve ser, em centimetro, o lado do menor quadrado de tecido azul que ele deve comprar para confeccionar o circulo dessa bandeira?',
     options: [
-      option('36', 'random', 'Calcula a parte de B.'),
-      option('72', 'near', 'Usa 6 partes em vez de 7.'),
-      option('84', 'targeted', 'Calcula 7 de 10 partes do total.'),
-      option('90', 'near', 'Superestima a parcela de A.'),
-      option('96', 'random', 'Trata a razao como se tivesse 8 partes.'),
+      { letter: 'A', text: '27' },
+      { letter: 'B', text: '32' },
+      { letter: 'C', text: '53' },
+      { letter: 'D', text: '63' },
+      { letter: 'E', text: '90' },
     ],
-    correctIndex: 2,
-    explanation: 'A soma das partes e 10. Cada parte vale 120 ÷ 10 = 12. O produto A recebe 7 × 12 = 84 preferencias.',
-    expectedSeconds: 70,
-  }),
-  makeQuestion({
-    id: 'rp-m-4',
-    difficulty: 'medio',
-    difficultyValue: 0.48,
-    diagnosticWeight: 1.02,
-    skill: 'escala de mapa',
-    stem: 'Escala 1:250.000',
-    prompt:
-      'Um mapa esta na escala 1:250.000. Isso significa que 1 cm no mapa corresponde, na realidade, a:',
-    options: [
-      option('250 m', 'near', 'Esquece que 250.000 cm equivalem a 2.500 m.'),
-      option('2,5 km', 'targeted', 'Converte 250.000 cm para quilometros corretamente.'),
-      option('25 km', 'near', 'Erra uma casa decimal na conversao.'),
-      option('250 km', 'random', 'Confunde centimetros com quilometros diretamente.'),
-      option('2.500 km', 'random', 'Amplia em mil vezes o valor real.'),
-    ],
-    correctIndex: 1,
-    explanation: '250.000 cm equivalem a 2.500 m, ou 2,5 km.',
-    expectedSeconds: 72,
-  }),
-  makeQuestion({
-    id: 'rp-m-5',
-    difficulty: 'medio',
-    difficultyValue: 0.5,
-    diagnosticWeight: 1.03,
-    skill: 'proporcao de equipes',
-    stem: 'Fabrica',
-    prompt:
-      'Uma fabrica mantem a proporcao de 4 supervisores para cada 28 operarios. Se houver 70 operarios, quantos supervisores serao necessarios para manter a mesma proporcao?',
-    options: [
-      option('8', 'near', 'Usa 56 operarios como referencia.'),
-      option('9', 'random', 'Aproxima para baixo.'),
-      option('10', 'targeted', 'Como 70 e 2,5 vezes 28, sao necessarios 2,5 vezes 4 supervisores.'),
-      option('11', 'near', 'Arredonda para cima sem montar a proporcao.'),
-      option('12', 'random', 'Triplica o numero de supervisores.'),
-    ],
-    correctIndex: 2,
-    explanation: 'Se 28 operarios pedem 4 supervisores, 70 operarios pedem 70 × 4 ÷ 28 = 10 supervisores.',
-    expectedSeconds: 68,
-  }),
-  makeQuestion({
-    id: 'rp-m-6',
-    difficulty: 'medio',
-    difficultyValue: 0.52,
-    diagnosticWeight: 1.03,
-    skill: 'razao nutricao',
-    stem: 'Proteina e carboidrato',
-    prompt:
-      'Um nutricionista recomenda que, em certo preparo, a quantidade de proteina e carboidrato esteja na razao 2:5. Se a refeicao tiver 35 g de carboidrato, a quantidade de proteina deve ser:',
-    options: [
-      option('10 g', 'near', 'Usa 1 parte de proteina.'),
-      option('12 g', 'random', 'Aproxima sem calcular a parte corretamente.'),
-      option('14 g', 'targeted', 'Se 5 partes valem 35, cada parte vale 7; a proteina ocupa 2 partes.'),
-      option('16 g', 'near', 'Superestima a quantidade de proteina.'),
-      option('18 g', 'random', 'Nao mantem a razao 2:5.'),
-    ],
-    correctIndex: 2,
-    explanation: 'Se 5 partes correspondem a 35 g, cada parte vale 7 g. A proteina ocupa 2 partes: 14 g.',
-    expectedSeconds: 69,
-  }),
-  makeQuestion({
-    id: 'rp-m-7',
-    difficulty: 'medio',
-    difficultyValue: 0.55,
-    diagnosticWeight: 1.05,
-    skill: 'leitura de tabela',
-    stem: 'Livros por aluno',
-    prompt:
-      'Uma escola registrou o numero de livros lidos por tres turmas:\nTurma A: 40 alunos e 120 livros.\nTurma B: 30 alunos e 105 livros.\nTurma C: 25 alunos e 90 livros.\nA turma com maior razao "livros por aluno" e:',
-    options: [
-      option('Turma A', 'near', 'A taxa de A e 3 livros por aluno.'),
-      option('Turma B', 'near', 'A taxa de B e 3,5 livros por aluno.'),
-      option('Turma C', 'targeted', 'A taxa de C e 90 ÷ 25 = 3,6 livros por aluno.'),
-      option('Turmas A e B', 'random', 'As taxas nao sao iguais.'),
-      option('Turmas B e C', 'random', 'As taxas tambem nao coincidem.'),
-    ],
-    correctIndex: 2,
-    explanation: 'As razoes sao A = 3, B = 3,5 e C = 3,6 livros por aluno. A maior e a da turma C.',
-    expectedSeconds: 78,
+    correctOption: 'D',
+    topDistractor: 'B',
     hasChartOrTable: true,
   }),
-  makeQuestion({
-    id: 'rp-m-8',
-    difficulty: 'medio',
-    difficultyValue: 0.57,
-    diagnosticWeight: 1.05,
-    skill: 'comparacao de custo',
-    stem: 'Custo por grama',
+  enemQuestion({
+    id: 'rp-enem-2021-163',
+    year: 2021,
+    difficultyRank: 31,
+    skill:
+      'Utilizar a nocao de escalas na leitura de representacao de situacao do cotidiano.',
+    stem: 'ENEM 2021 · Razao e proporcao',
     prompt:
-      'Um produto e vendido em duas embalagens:\nEmbalagem X: 300 g por R$ 12.\nEmbalagem Y: 450 g por R$ 16.\nQual oferece melhor custo por grama?',
+      'Um parque tematico brasileiro construiu uma replica em miniatura do castelo de Liechtenstein. O castelo original possui uma ponte de 38,4 m de comprimento. Na replica, as medidas do comprimento e da largura da ponte eram, respectivamente, 160 cm e 7 cm. A escala utilizada para fazer a replica e',
     options: [
-      option('X', 'near', 'X custa R$ 0,04 por grama.'),
-      option('Y', 'targeted', 'Y custa cerca de R$ 0,0356 por grama, menor que X.'),
-      option('Ambas iguais', 'random', 'Os custos unitarios sao diferentes.'),
-      option('Nao e possivel comparar', 'random', 'Os dados permitem comparar sim.'),
-      option('Depende do desconto', 'random', 'Nao ha desconto informado.'),
+      { letter: 'A', text: '1 : 576' },
+      { letter: 'B', text: '1 : 240' },
+      { letter: 'C', text: '1 : 24' },
+      { letter: 'D', text: '1 : 4,2' },
+      { letter: 'E', text: '1 : 2,4' },
     ],
-    correctIndex: 1,
-    explanation: 'X custa 12 ÷ 300 = R$ 0,04 por g. Y custa 16 ÷ 450 ≈ R$ 0,0356 por g. Y e melhor.',
-    expectedSeconds: 80,
+    correctOption: 'C',
+    topDistractor: 'B',
+  }),
+  enemQuestion({
+    id: 'rp-enem-2022-154',
+    year: 2022,
+    difficultyRank: 22,
+    skill:
+      'Avaliar propostas de intervencao na realidade envolvendo variacao de grandezas.',
+    stem: 'ENEM 2022 · Razao e proporcao',
+    prompt:
+      'O pacote basico de um jogo para smartphone, vendido a R$ 50,00, contem 2 000 gemas e 100 000 moedas de ouro. A empresa decidiu criar um pacote especial por R$ 100,00. Para estimular as vendas, decidiu inserir nele 6 000 gemas a mais em relacao ao que o cliente teria comprando dois pacotes basicos. A quantidade de moedas de ouro que a empresa devera inserir nesse pacote especial, para manter a mesma proporcao entre gemas e moedas do pacote basico, e',
+    options: [
+      { letter: 'A', text: '50 000.' },
+      { letter: 'B', text: '100 000.' },
+      { letter: 'C', text: '200 000.' },
+      { letter: 'D', text: '300 000.' },
+      { letter: 'E', text: '400 000.' },
+    ],
+    correctOption: 'E',
+    topDistractor: 'D',
+  }),
+  enemQuestion({
+    id: 'rp-enem-2022-156',
+    year: 2022,
+    difficultyRank: 21,
+    skill:
+      'Analisar informacoes envolvendo a variacao de grandezas como recurso para a construcao de argumentacao.',
+    stem: 'ENEM 2022 · Razao e proporcao',
+    prompt:
+      'Uma equipe de marketing digital divulgou um anuncio em duas redes sociais. Na rede A, 3 000 pessoas visualizaram o anuncio, 10% clicaram e 3% dos que clicaram compraram o produto. Na rede B, 1 000 pessoas visualizaram, 30% clicaram e 2% dos que clicaram compraram. Depois, foram investidos mais R$ 300,00 em cada rede e obteve-se o aumento proporcional esperado na quantidade de compradores. Considerando o criterio de classificacao dado no enunciado, o aumento na quantidade de compradores foi classificado como',
+    options: [
+      { letter: 'A', text: 'nao satisfatorio.' },
+      { letter: 'B', text: 'regular.' },
+      { letter: 'C', text: 'bom.' },
+      { letter: 'D', text: 'muito bom.' },
+      { letter: 'E', text: 'excelente.' },
+    ],
+    correctOption: 'C',
+    topDistractor: 'B',
+  }),
+  enemQuestion({
+    id: 'rp-enem-2022-160',
+    year: 2022,
+    difficultyRank: 15,
+    skill:
+      'Utilizar a nocao de escalas na leitura de representacao de situacao do cotidiano.',
+    stem: 'ENEM 2022 · Razao e proporcao',
+    prompt:
+      'Um casal observou a planta da nova cozinha, desenhada na escala de 1 : 50, e notou que o espaco destinado ao refrigerador tinha 3,8 cm de altura e 1,6 cm de largura. Para bom funcionamento e limpeza, o fabricante exige distancia minima de 10 cm das paredes e de outros moveis tanto na parte superior quanto nas laterais. Seguindo essas instrucoes, esse refrigerador tem altura e largura maximas, em metro, respectivamente, iguais a',
+    options: [
+      { letter: 'A', text: '1,80 e 0,60.' },
+      { letter: 'B', text: '1,80 e 0,70.' },
+      { letter: 'C', text: '1,90 e 0,80.' },
+      { letter: 'D', text: '2,00 e 0,90.' },
+      { letter: 'E', text: '2,00 e 1,00.' },
+    ],
+    correctOption: 'A',
+    topDistractor: 'C',
     hasChartOrTable: true,
   }),
-  makeQuestion({
-    id: 'rp-m-9',
-    difficulty: 'medio',
-    difficultyValue: 0.59,
-    diagnosticWeight: 1.06,
-    skill: 'proporcao composta simples',
-    stem: 'Concreto',
+  enemQuestion({
+    id: 'rp-enem-2022-170',
+    year: 2022,
+    difficultyRank: 32,
+    skill:
+      'Analisar informacoes envolvendo a variacao de grandezas como recurso para a construcao de argumentacao.',
+    stem: 'ENEM 2022 · Razao e proporcao',
     prompt:
-      'Para fazer concreto, usa-se cimento, areia e brita na proporcao 1:2:3. Se forem usadas 12 latas de brita, quantas latas de cimento serao usadas?',
+      'Um medico observou que a perda media de massa de um grupo de pessoas, para cada hora de atividade fisica, era de 1,5 kg. Sabendo que a massa de 1 L de agua e de 1 kg, ele recomendou ingerir, nas 3 horas seguintes ao exercicio, uma quantidade total de agua correspondente a 40% a mais do que a massa perdida. Uma dessas pessoas ingeriu 1,7 L de agua. Para que a recomendacao tenha sido respeitada, a atividade fisica nesse dia durou',
     options: [
-      option('2', 'near', 'Cada parte foi subestimada.'),
-      option('3', 'near', 'Usa a parte da areia.'),
-      option('4', 'targeted', 'Se 3 partes valem 12, cada parte vale 4; o cimento ocupa 1 parte.'),
-      option('5', 'random', 'Nao respeita a divisao em partes.'),
-      option('6', 'random', 'Divide a brita por 2 em vez de por 3.'),
+      { letter: 'A', text: '30 minutos ou menos.' },
+      { letter: 'B', text: 'mais de 35 e menos de 45 minutos.' },
+      { letter: 'C', text: 'mais de 45 e menos de 55 minutos.' },
+      { letter: 'D', text: 'mais de 60 e menos de 70 minutos.' },
+      { letter: 'E', text: '70 minutos ou mais.' },
     ],
-    correctIndex: 2,
-    explanation: 'Se 3 partes de brita valem 12 latas, cada parte vale 4. O cimento ocupa 1 parte: 4 latas.',
-    expectedSeconds: 74,
+    correctOption: 'C',
+    topDistractor: 'B',
   }),
-  makeQuestion({
-    id: 'rp-m-10',
-    difficulty: 'medio',
-    difficultyValue: 0.62,
-    diagnosticWeight: 1.08,
-    skill: 'leitura de grafico',
-    stem: 'Producao mensal',
+  enemQuestion({
+    id: 'rp-enem-2022-172',
+    year: 2022,
+    difficultyRank: 18,
+    skill: 'Identificar a relacao de dependencia entre grandezas.',
+    stem: 'ENEM 2022 · Razao e proporcao',
     prompt:
-      'Em um grafico, a producao de uma empresa foi:\nJaneiro: 100 unidades.\nFevereiro: 120 unidades.\nMarco: 150 unidades.\nA razao entre a producao de marco e a de janeiro e:',
+      'A luminosidade L de uma estrela esta relacionada com o raio R e com a temperatura T dessa estrela segundo a Lei de Stefan-Boltzmann: L = c * R^2 * T^4, em que c e uma constante igual para todas as estrelas. Considere duas estrelas E e F, sendo que a estrela E tem metade do raio da estrela F e o dobro da temperatura de F. A relacao entre as luminosidades dessas duas estrelas e dada por',
     options: [
-      option('1,2', 'near', 'Corresponde a fevereiro em relacao a janeiro.'),
-      option('1,3', 'random', 'Nao corresponde aos valores do grafico.'),
-      option('1,4', 'near', 'Erra a divisao 150 ÷ 100.'),
-      option('1,5', 'targeted', 'Divide 150 por 100 corretamente.'),
-      option('2,0', 'random', 'Trata marco como o dobro de janeiro.'),
+      { letter: 'A', text: 'LE = LF / 16' },
+      { letter: 'B', text: 'LE = LF / 4' },
+      { letter: 'C', text: 'LE = LF' },
+      { letter: 'D', text: 'LE = 4LF' },
+      { letter: 'E', text: 'LE = 8LF' },
     ],
-    correctIndex: 3,
-    explanation: 'A razao entre marco e janeiro e 150 ÷ 100 = 1,5.',
-    expectedSeconds: 72,
-    hasChartOrTable: true,
+    correctOption: 'D',
+    topDistractor: 'A',
   }),
-  makeQuestion({
-    id: 'rp-h-1',
-    difficulty: 'dificil',
-    difficultyValue: 0.72,
-    diagnosticWeight: 1.1,
-    skill: 'mistura com ajuste',
-    stem: 'Razao alterada',
+  enemQuestion({
+    id: 'rp-enem-2023-143',
+    year: 2023,
+    difficultyRank: 24,
+    skill: 'Identificar relacoes entre grandezas e unidades de medida.',
+    stem: 'ENEM 2023 · Razao e proporcao',
     prompt:
-      'Uma mistura e feita com agua e suco concentrado na razao 7:3. Apos pronta, adicionam-se 8 litros de agua e a nova razao passa a ser 9:3. A quantidade inicial de agua era:',
+      'Entre maratonistas, um parametro utilizado e o de economia de corrida (EC). O valor desse parametro e calculado pela razao entre o consumo de oxigenio, em mililitro por minuto, e a massa, em quilograma, do atleta correndo a uma velocidade constante. Com base nesse consumo e na massa do atleta, a unidade de medida da grandeza descrita pelo parametro EC e',
     options: [
-      option('14', 'random', 'Subestima a quantidade inicial.'),
-      option('16', 'near', 'Usa uma unidade de parte incorreta.'),
-      option('20', 'near', 'Considera 5 litros por parte.'),
-      option('24', 'near', 'Erra a equacao em uma etapa.'),
-      option('28', 'targeted', 'Se 7x + 8 = 9x, entao x = 4 e a agua inicial e 7x = 28.'),
+      { letter: 'A', text: 'min / (mL * kg)' },
+      { letter: 'B', text: 'mL / (kg * min)' },
+      { letter: 'C', text: '(min * mL) / kg' },
+      { letter: 'D', text: 'kg / (mL * min)' },
+      { letter: 'E', text: '(mL * kg) / min' },
     ],
-    correctIndex: 4,
-    explanation: 'Se a mistura inicial e 7x:3x e depois vira 9:3, temos 7x + 8 = 9x. Logo x = 4 e a agua inicial e 28 litros.',
-    expectedSeconds: 95,
+    correctOption: 'B',
+    topDistractor: 'C',
   }),
-  makeQuestion({
-    id: 'rp-h-2',
-    difficulty: 'dificil',
-    difficultyValue: 0.74,
-    diagnosticWeight: 1.1,
-    skill: 'comparacao de velocidades',
-    stem: 'Velocidade media',
+  enemQuestion({
+    id: 'rp-enem-2023-161',
+    year: 2023,
+    difficultyRank: 35,
+    skill:
+      'Identificar representacoes algebricas que expressem a relacao entre grandezas.',
+    stem: 'ENEM 2023 · Razao e proporcao',
     prompt:
-      'Um carro A percorre 180 km em 3 horas. Um carro B percorre 150 km em 2 horas e 30 minutos. A razao entre as velocidades medias de A e B, nessa ordem, e:',
+      'Dirigir apos ingerir bebidas alcoolicas e uma atitude perigosa. Ao final da primeira hora apos a ingestao, a concentracao de alcool C no sangue corresponde a aproximadamente 90% da quantidade q de alcool ingerida. Nessas condicoes, ao final da primeira hora apos a ingestao da quantidade q de alcool, a concentracao C dessa substancia no sangue e expressa algebricamente por',
     options: [
-      option('3:4', 'near', 'Subestima a velocidade do carro B.'),
-      option('4:5', 'near', 'Nao percebe que as velocidades sao iguais.'),
-      option('5:4', 'near', 'Inverte a razao de uma comparacao incorreta.'),
-      option('6:5', 'random', 'Amplia sem base numerica.'),
-      option('1:1', 'targeted', 'A e B percorrem 60 km/h em media.'),
+      { letter: 'A', text: 'C = 0,9q' },
+      { letter: 'B', text: 'C = 0,1q' },
+      { letter: 'C', text: 'C = 1 - 0,1q' },
+      { letter: 'D', text: 'C = 1 - 0,9q' },
+      { letter: 'E', text: 'C = q - 10' },
     ],
-    correctIndex: 4,
-    explanation: 'A velocidade media de A e 180 ÷ 3 = 60 km/h. A de B e 150 ÷ 2,5 = 60 km/h. A razao e 1:1.',
-    expectedSeconds: 88,
+    correctOption: 'A',
+    topDistractor: 'D',
   }),
-  makeQuestion({
-    id: 'rp-h-3',
-    difficulty: 'dificil',
-    difficultyValue: 0.76,
-    diagnosticWeight: 1.12,
-    skill: 'eficiencia de campanha',
-    stem: 'Vendas por visualizacao',
+  enemQuestion({
+    id: 'rp-enem-2023-170',
+    year: 2023,
+    difficultyRank: 15,
+    skill:
+      'Analisar informacoes envolvendo a variacao de grandezas como recurso para a construcao de argumentacao.',
+    stem: 'ENEM 2023 · Razao e proporcao',
     prompt:
-      'Uma empresa comparou duas campanhas publicitarias:\nCampanha 1: 2.000 visualizacoes e 80 vendas.\nCampanha 2: 3.500 visualizacoes e 105 vendas.\nCom base na razao vendas/visualizacoes, a campanha mais eficiente foi:',
+      'Uma loja vende seus produtos a vista ou financiados em tres parcelas mensais iguais. Para definir o valor dessas parcelas, a loja aumenta em 20% o valor do produto a vista e divide esse novo valor por 3. A primeira parcela e paga no ato da compra, e as duas ultimas em 30 e 60 dias. Um cliente financiou um produto de R$ 1 500,00. Utilizando 5,29 como aproximacao para 2,3, a taxa mensal de juros compostos praticada nesse financiamento e de',
     options: [
-      option('Campanha 1', 'targeted', '80/2000 = 0,04, enquanto 105/3500 = 0,03.'),
-      option('Campanha 2', 'near', 'Olha apenas o numero absoluto de vendas.'),
-      option('Ambas iguais', 'random', 'As taxas de conversao sao diferentes.'),
-      option('Nao e possivel comparar', 'random', 'Os dados sao suficientes para comparar.'),
-      option('Depende do lucro unitario', 'random', 'A pergunta trata de eficiencia de conversao.'),
+      { letter: 'A', text: '6,7%' },
+      { letter: 'B', text: '10%' },
+      { letter: 'C', text: '20%' },
+      { letter: 'D', text: '21,5%' },
+      { letter: 'E', text: '23,3%' },
     ],
-    correctIndex: 0,
-    explanation: 'A campanha 1 converte 4% e a campanha 2 converte 3%. Logo, a campanha 1 e mais eficiente.',
-    expectedSeconds: 94,
-    hasChartOrTable: true,
+    correctOption: 'D',
+    topDistractor: 'A',
   }),
-  makeQuestion({
-    id: 'rp-h-4',
-    difficulty: 'dificil',
-    difficultyValue: 0.77,
-    diagnosticWeight: 1.12,
-    skill: 'densidade demografica',
-    stem: 'Leitura de dados',
+  enemQuestion({
+    id: 'rp-enem-2023-171',
+    year: 2023,
+    difficultyRank: 41,
+    skill:
+      'Identificar representacoes algebricas que expressem a relacao entre grandezas.',
+    stem: 'ENEM 2023 · Razao e proporcao',
     prompt:
-      'Um grafico mostra a populacao de duas cidades:\nCidade X: 40 mil habitantes e 200 km2.\nCidade Y: 60 mil habitantes e 250 km2.\nA cidade com maior densidade demografica e:',
+      'Para concretar a laje de sua residencia, uma pessoa contratou uma construtora. A empresa informa que o preco y do concreto bombeado e composto de duas partes: uma fixa, chamada de taxa de bombeamento, e uma variavel, que depende do volume x de concreto utilizado. Sabe-se que a taxa de bombeamento custa R$ 500,00 e que o metro cubico do concreto bombeado e de R$ 250,00. A expressao que representa o preco y em funcao do volume x, em metro cubico, e',
     options: [
-      option('Cidade X', 'near', 'Desconsidera a area de cada cidade.'),
-      option('Cidade Y', 'targeted', 'Y tem 60.000/250 = 240 hab/km2; X tem 40.000/200 = 200 hab/km2.'),
-      option('Ambas tem a mesma densidade', 'random', 'As densidades sao diferentes.'),
-      option('Nao e possivel comparar', 'random', 'Os dados permitem comparar diretamente.'),
-      option('Depende do crescimento anual', 'random', 'Crescimento nao entra no calculo pedido.'),
+      { letter: 'A', text: 'y = 250x' },
+      { letter: 'B', text: 'y = 500x' },
+      { letter: 'C', text: 'y = 750x' },
+      { letter: 'D', text: 'y = 250x + 500' },
+      { letter: 'E', text: 'y = 500x + 250' },
     ],
-    correctIndex: 1,
-    explanation: 'X tem 200 hab/km2 e Y tem 240 hab/km2. Portanto, Y e mais densa.',
-    expectedSeconds: 92,
-    hasChartOrTable: true,
+    correctOption: 'D',
+    topDistractor: 'E',
   }),
-  makeQuestion({
-    id: 'rp-h-5',
-    difficulty: 'dificil',
-    difficultyValue: 0.79,
-    diagnosticWeight: 1.13,
-    skill: 'razao com variacao',
-    stem: 'Meninos e meninas',
+  enemQuestion({
+    id: 'rp-enem-2024-143',
+    year: 2024,
+    difficultyRank: 15,
+    skill: 'Razao e proporcao',
+    stem: 'ENEM 2024 · Razao e proporcao',
     prompt:
-      'Uma escola tem razao de 3 meninos para 5 meninas. Apos a entrada de 10 meninos, a razao passa a ser 1:1. O numero inicial de meninas era:',
+      'Uma casa de shows tera um evento cujo custo total de producao e de R$ 34 350,00 e comporta 500 pessoas. O ingresso inteiro custa R$ 130,00 e, normalmente, 60% do publico adquire meia-entrada, pagando R$ 65,00. Apos vender todos os 500 ingressos, constatou-se que a quantidade de meias-entradas vendidas superou em 50% o previsto. No dia do evento, a casa mantera 60% de lucro sobre bebidas e petiscos e espera ter lucro total de R$ 17 000,00. Para atingir esse lucro, o gasto medio por pessoa com bebidas e petiscos, em real, devera ser de',
     options: [
-      option('10', 'random', 'Subestima a quantidade inicial.'),
-      option('15', 'near', 'Usa k = 3 em vez de 5.'),
-      option('20', 'near', 'Nao satisfaz a nova igualdade.'),
-      option('25', 'targeted', 'Se 3k + 10 = 5k, entao k = 5 e as meninas sao 25.'),
-      option('30', 'near', 'Superestima em uma unidade de k.'),
+      { letter: 'A', text: '19,50.' },
+      { letter: 'B', text: '28,80.' },
+      { letter: 'C', text: '34,00.' },
+      { letter: 'D', text: '52,00.' },
+      { letter: 'E', text: '68,70.' },
     ],
-    correctIndex: 3,
-    explanation: 'Se meninos = 3k e meninas = 5k, entao 3k + 10 = 5k. Assim, k = 5 e o numero inicial de meninas e 25.',
-    expectedSeconds: 96,
+    correctOption: 'D',
+    topDistractor: 'C',
   }),
-  makeQuestion({
-    id: 'rp-h-6',
-    difficulty: 'dificil',
-    difficultyValue: 0.81,
-    diagnosticWeight: 1.13,
-    skill: 'razao entre medias',
-    stem: 'Vendas trimestrais',
+  enemQuestion({
+    id: 'rp-enem-2024-160',
+    year: 2024,
+    difficultyRank: 20,
+    skill: 'Razao e proporcao',
+    stem: 'ENEM 2024 · Razao e proporcao',
     prompt:
-      'Num grafico de barras, as vendas trimestrais de uma loja foram:\n1o tri: 120.\n2o tri: 180.\n3o tri: 150.\n4o tri: 210.\nA razao entre a media dos dois primeiros trimestres e a media dos dois ultimos e:',
+      'Uma piscina tem capacidade de 2 500 000 litros. Seu sistema de abastecimento foi regulado para vazao constante de 6 000 litros por minuto. O mesmo sistema foi instalado em uma segunda piscina, com capacidade de 2 750 000 litros, e regulado para enche-la em um tempo 20% maior do que o gasto para encher a primeira. A vazao do sistema de abastecimento da segunda piscina, em litro por minuto, e',
     options: [
-      option('5:6', 'targeted', 'As medias sao 150 e 180, cuja razao simplifica para 5:6.'),
-      option('6:7', 'near', 'Erra a simplificacao final.'),
-      option('7:8', 'random', 'Nao corresponde as medias calculadas.'),
-      option('10:11', 'near', 'Nao simplifica 150:180 corretamente.'),
-      option('1:1', 'random', 'As medias sao diferentes.'),
+      { letter: 'A', text: '8 250.' },
+      { letter: 'B', text: '7 920.' },
+      { letter: 'C', text: '6 545.' },
+      { letter: 'D', text: '5 500.' },
+      { letter: 'E', text: '5 280.' },
     ],
-    correctIndex: 0,
-    explanation: 'A media dos dois primeiros trimestres e (120 + 180)/2 = 150. A media dos dois ultimos e (150 + 210)/2 = 180. A razao 150:180 simplifica para 5:6.',
-    expectedSeconds: 98,
-    hasChartOrTable: true,
+    correctOption: 'D',
+    topDistractor: 'B',
   }),
-  makeQuestion({
-    id: 'rp-h-7',
-    difficulty: 'dificil',
-    difficultyValue: 0.83,
-    diagnosticWeight: 1.15,
-    skill: 'vazao inversa',
-    stem: 'Torneiras',
+  enemQuestion({
+    id: 'rp-enem-2024-172',
+    year: 2024,
+    difficultyRank: 23,
+    skill: 'Razao e proporcao',
+    stem: 'ENEM 2024 · Razao e proporcao',
     prompt:
-      'Uma torneira A enche um reservatorio em 6 horas, e a torneira B em 4 horas. A razao entre as vazoes de A e B e:',
+      'Um aeroporto disponibiliza transporte gratuito entre seus dois terminais usando dois onibus que partem simultaneamente, de hora em hora, de terminais diferentes. A distancia entre os terminais e de 9 000 metros. O percurso e monitorado por cinco cameras, cujos alcances sao: camera I = 1/5 do percurso; camera II = 3/10; camera III = 1/10; camera IV = 1/10; camera V = 3/10. Em determinado horario, o onibus A parte do terminal 1 com velocidade constante de 250 m/min e o onibus B parte do terminal 2 com velocidade constante de 150 m/min. Qual camera registra o momento em que eles se encontram?',
     options: [
-      option('2:3', 'targeted', 'Vazao e inversamente proporcional ao tempo; portanto 1/6 : 1/4 = 2:3.'),
-      option('3:2', 'near', 'Usa a razao dos tempos, nao das vazoes.'),
-      option('4:6', 'near', 'Nao simplifica a razao equivalente.'),
-      option('1:2', 'random', 'Subestima a vazao de A.'),
-      option('6:4', 'random', 'Compara diretamente os tempos.'),
+      { letter: 'A', text: 'I' },
+      { letter: 'B', text: 'II' },
+      { letter: 'C', text: 'III' },
+      { letter: 'D', text: 'IV' },
+      { letter: 'E', text: 'V' },
     ],
-    correctIndex: 0,
-    explanation: 'Como vazao e o inverso do tempo, temos A:B = 1/6 : 1/4 = 4:6 = 2:3.',
-    expectedSeconds: 90,
+    correctOption: 'D',
+    topDistractor: 'C',
   }),
-  makeQuestion({
-    id: 'rp-h-8',
-    difficulty: 'dificil',
-    difficultyValue: 0.85,
-    diagnosticWeight: 1.15,
-    skill: 'comparacao de concentracao',
-    stem: 'Dados nutricionais',
+  enemQuestion({
+    id: 'rp-enem-2024-179',
+    year: 2024,
+    difficultyRank: 34,
+    skill: 'Razao e proporcao',
+    stem: 'ENEM 2024 · Razao e proporcao',
     prompt:
-      'Dois produtos tem os seguintes dados nutricionais:\nProduto A: 18 g de proteina em 120 g.\nProduto B: 24 g de proteina em 180 g.\nA razao proteina/massa indica que:',
+      'Uma empresa de engenharia foi contratada para realizar um servico no valor de R$ 71 250,00. Os socios decidiram que 40% desse valor seria destinado ao pagamento de tres engenheiros que gerenciaram o servico. O pagamento para cada um deles sera feito de forma diretamente proporcional ao total de horas trabalhadas. O numero de dias e o numero de horas diarias trabalhadas foram: engenheiro I, 4 dias com 5,5 horas por dia; engenheiro II, 5 dias com 4 horas por dia; engenheiro III, 6 dias com 2,5 horas por dia. Qual a maior diferenca, em real, entre os valores recebidos por esse servico entre dois desses engenheiros?',
     options: [
-      option('A e mais concentrado em proteina', 'targeted', 'A tem 0,15 e B tem cerca de 0,133 g de proteina por grama.'),
-      option('B e mais concentrado em proteina', 'near', 'Olha apenas o total absoluto de proteina.'),
-      option('Ambos tem a mesma concentracao', 'random', 'As razoes sao diferentes.'),
-      option('Nao e possivel comparar', 'random', 'A comparacao e direta.'),
-      option('Depende da marca', 'random', 'A marca nao altera o calculo pedido.'),
+      { letter: 'A', text: '1 000' },
+      { letter: 'B', text: '1 500' },
+      { letter: 'C', text: '3 500' },
+      { letter: 'D', text: '3 800' },
+      { letter: 'E', text: '5 250' },
     ],
-    correctIndex: 0,
-    explanation: 'A concentracao de A e 18/120 = 0,15. A de B e 24/180 ≈ 0,133. Portanto, A e mais concentrado.',
-    expectedSeconds: 92,
-    hasChartOrTable: true,
-  }),
-  makeQuestion({
-    id: 'rp-h-9',
-    difficulty: 'dificil',
-    difficultyValue: 0.87,
-    diagnosticWeight: 1.16,
-    skill: 'escala com conversao',
-    stem: 'Maquete',
-    prompt:
-      'Uma maquete foi construida na escala 1:50. A altura real de um predio e 30 m. A altura da maquete, em centimetros, e:',
-    options: [
-      option('30', 'near', 'Esquece de aplicar a escala.'),
-      option('40', 'random', 'Nao corresponde a conversao correta.'),
-      option('50', 'near', 'Confunde a razao com o valor final.'),
-      option('60', 'targeted', '30 m = 3000 cm; 3000 ÷ 50 = 60 cm.'),
-      option('75', 'random', 'Aplica uma escala diferente da informada.'),
-    ],
-    correctIndex: 3,
-    explanation: 'Primeiro convertemos 30 m para 3000 cm. Depois aplicamos a escala: 3000 ÷ 50 = 60 cm.',
-    expectedSeconds: 96,
-  }),
-  makeQuestion({
-    id: 'rp-h-10',
-    difficulty: 'dificil',
-    difficultyValue: 0.89,
-    diagnosticWeight: 1.18,
-    skill: 'razao com atualizacao',
-    stem: 'Campeonato',
-    prompt:
-      'Em um campeonato, a razao entre vitorias e derrotas de um time era 4:3. Apos mais 6 vitorias e 3 derrotas, a razao passou a ser 10:7. O numero inicial de vitorias era:',
-    options: [
-      option('8', 'random', 'Nao satisfaz a segunda razao.'),
-      option('12', 'near', 'Usa k = 3 em vez de 6.'),
-      option('16', 'near', 'Subestima o valor de k.'),
-      option('20', 'near', 'Erra a conta final por 4 vitorias.'),
-      option('24', 'targeted', 'Se vitorias = 4k, derrotas = 3k, entao (4k + 6)/(3k + 3) = 10/7 e k = 6.'),
-    ],
-    correctIndex: 4,
-    explanation: 'Com 4k vitorias e 3k derrotas, temos (4k + 6)/(3k + 3) = 10/7. Resolvendo, obtemos k = 6 e, portanto, 24 vitorias iniciais.',
-    expectedSeconds: 104,
+    correctOption: 'C',
+    topDistractor: 'B',
   }),
 ]
 
@@ -654,7 +661,8 @@ export const ratioProportionContentSteps: Record<string, StudyContentStep> = {
     contentKind: 'review',
     title: 'Revisao de partes e unidades',
     format: 'Review curto',
-    summary: 'Antes de fazer conta, precisamos garantir que a razao esta sendo lida no sentido certo e com as unidades corretas.',
+    summary:
+      'Antes de fazer conta, precisamos garantir que a razao esta sendo lida no sentido certo e com as unidades corretas.',
     bullets: [
       'Leia a ordem da razao exatamente como aparece no enunciado.',
       'Descubra quanto vale uma parte antes de multiplicar ou dividir.',
@@ -665,7 +673,8 @@ export const ratioProportionContentSteps: Record<string, StudyContentStep> = {
       'Outro erro comum e esquecer que a razao compara grandezas na mesma unidade. Se uma medida esta em metros e outra em centimetros, a comparacao so faz sentido depois da conversao.',
     ],
     exampleTitle: 'Exemplo rapido',
-    examplePrompt: 'Se a razao entre meninos e meninas e 2:3 e ha 15 meninas, quantos meninos ha?',
+    examplePrompt:
+      'Se a razao entre meninos e meninas e 2:3 e ha 15 meninas, quantos meninos ha?',
     exampleResolution:
       'Se 3 partes correspondem a 15 meninas, cada parte vale 5. Como os meninos ocupam 2 partes, temos 2 x 5 = 10 meninos.',
     goal: 'Recuperar a leitura estrutural antes da proxima questao.',
@@ -676,7 +685,8 @@ export const ratioProportionContentSteps: Record<string, StudyContentStep> = {
     contentKind: 'review',
     title: 'Revisao de aplicacao proporcional',
     format: 'Review de estrategia',
-    summary: 'Os erros recentes sugerem que o problema nao esta na conta isolada, mas em identificar qual relacao proporcional o enunciado pede.',
+    summary:
+      'Os erros recentes sugerem que o problema nao esta na conta isolada, mas em identificar qual relacao proporcional o enunciado pede.',
     bullets: [
       'Taxa compara grandezas com unidades diferentes, como km por litro.',
       'Escala transforma um desenho ou mapa em medida real.',
@@ -699,7 +709,8 @@ export const ratioProportionContentSteps: Record<string, StudyContentStep> = {
     contentKind: 'video',
     title: 'Video curto: razao do zero',
     format: 'Video',
-    summary: 'O motor detectou travamento forte e interrompeu a sequencia para reconstruir a base conceitual antes de seguir.',
+    summary:
+      'O motor detectou travamento forte e interrompeu a sequencia para reconstruir a base conceitual antes de seguir.',
     bullets: [
       'O que uma razao realmente compara.',
       'Como transformar razao em frase: para cada..., temos....',
@@ -710,9 +721,14 @@ export const ratioProportionContentSteps: Record<string, StudyContentStep> = {
       'Neste bloco, o foco nao e velocidade. O foco e recuperar seguranca: identificar as grandezas, manter a ordem e entender o valor de uma parte.',
     ],
     exampleTitle: 'Exemplo para assistir e reproduzir',
-    examplePrompt: 'Se uma mistura tem razao 3:4 entre suco e agua, e ha 12 partes de agua, quantas partes de suco sao necessarias?',
+    examplePrompt:
+      'Se uma mistura tem razao 3:4 entre suco e agua, e ha 12 partes de agua, quantas partes de suco sao necessarias?',
     exampleResolution:
       'As 4 partes de agua valem 12, entao cada parte vale 3. Como o suco ocupa 3 partes, precisamos de 9 partes de suco.',
+    resourceUrl: 'https://www.youtube.com/watch?v=p3Qec3Rl_s4',
+    resourceLabel: 'Assistir video recomendado no YouTube',
+    resourceMeta:
+      'Escolhido por ser curto, direto e exatamente sobre razao e proporcao com exemplos praticos.',
     goal: 'Reconstruir a base antes de voltar para questoes.',
   },
   'video-interpretation': {
@@ -721,7 +737,8 @@ export const ratioProportionContentSteps: Record<string, StudyContentStep> = {
     contentKind: 'video',
     title: 'Video curto: leitura de tabela, grafico e escala',
     format: 'Video',
-    summary: 'A sessao esta pedindo uma intervencao mais forte em interpretacao aplicada, especialmente em tabela, grafico e escala.',
+    summary:
+      'A sessao esta pedindo uma intervencao mais forte em interpretacao aplicada, especialmente em tabela, grafico e escala.',
     bullets: [
       'Como extrair a taxa certa de uma tabela.',
       'Como comparar duas razoes sem se perder no valor absoluto.',
@@ -736,6 +753,10 @@ export const ratioProportionContentSteps: Record<string, StudyContentStep> = {
       'Uma turma leu 90 livros com 30 alunos e outra leu 100 livros com 40 alunos. Qual teve melhor desempenho por aluno?',
     exampleResolution:
       'Comparamos livros por aluno: 90/30 = 3 e 100/40 = 2,5. Mesmo com menos livros no total, a primeira turma teve melhor razao por aluno.',
+    resourceUrl: 'https://www.youtube.com/watch?v=sEDRPZChK5M',
+    resourceLabel: 'Ver video curto sobre escala e proporcao',
+    resourceMeta:
+      'Escolhido por focar em leitura aplicada de escala, um dos pontos mais comuns de erro nesta sessao.',
     goal: 'Destravar problemas aplicados antes de retomar a trilha.',
   },
 }
@@ -744,4 +765,14 @@ export const levelStartingMastery: Record<LevelKey, number> = {
   aprendiz: 0.2,
   padawan: 0.45,
   mestre: 0.7,
+}
+
+export const ratioProportionStudyModule: StudyModule = {
+  id: 'razao-proporcao',
+  kc: 'razao_proporcao',
+  topic: 'Razao e proporcao',
+  questions: ratioProportionQuestions,
+  contentSteps: ratioProportionContentSteps,
+  initialMasteryByLevel: levelStartingMastery,
+  targetMastery: 0.85,
 }
